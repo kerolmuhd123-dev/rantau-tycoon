@@ -21,14 +21,14 @@ Daftar seluruh library open-source, model AI, aset visual/audio, dan referensi b
 | :--- | :--- | :--- |
 | Google Gemini API (`@google/genai`, model `gemini-2.5-flash`) | Evaluasi dialog *Kato Nan Ampek*, *Dynamic Event Director*, dan *AI Mentor Mamak* | Google AI / Google DeepMind |
 
-## 3. Aset Visual & Audio *(Lengkapi Saat Aset Disiapkan di Tahap A)*
+## 3. Aset Visual & Audio *(Disiapkan pada Tahap A sesuai Pasal 12A ayat 3)*
 | File Aset | Pembuat / Sumber | Lisensi |
 | :--- | :--- | :--- |
-| `public/assets/bg/lapau-interior.png` | *(Isi: Karya original tim / sumber & lisensi)* | *(Isi)* |
-| `public/assets/sprites/*.png` | *(Isi)* | *(Isi)* |
-| `public/assets/portraits/*.png` | *(Isi)* | *(Isi)* |
-| `public/assets/icons/*.png` | *(Isi)* | *(Isi)* |
-| `public/assets/audio/*.mp3` | *(Isi: mis. CC0 / CC-BY Freesound / karya tim)* | *(Isi)* |
+| `public/assets/bg/lapau-interior.png` | Aset kustom *pixel-art* dibuat tim dibantu Google Antigravity Image Generator (Nano Banana) & diolah dengan Pillow | Karya proyek tim (non-komersial / bebas pakai kompetisi) |
+| `public/assets/sprites/*.png` (7 file) | Aset kustom *pixel-art* dibuat tim dibantu Google Antigravity Image Generator (Nano Banana), *chroma-key* & *sizing* 64×64 via Pillow | Karya proyek tim |
+| `public/assets/portraits/*.png` (5 file) | Aset kustom *pixel-art* dibuat tim dibantu Google Antigravity Image Generator (Nano Banana), *crop* 128×128 via Pillow | Karya proyek tim |
+| `public/assets/icons/*.png` (9 file) | Aset kustom *pixel-art* dibuat tim dibantu Google Antigravity Image Generator (Nano Banana), *chroma-key* & *sizing* 48×48 via Pillow | Karya proyek tim |
+| `public/assets/audio/*.wav` (5 file) | Audio prosedural orisinal disintesis tim memakai Python (`wave`/`math`, melodi pentatonik terinspirasi saluang & talempong) | Original karya tim (CC0 / bebas hak cipta) |
 
 ## 4. Referensi Budaya Minangkabau (`data/minang-lore.json`)
 - A.A. Navis, *Alam Terkembang Jadi Guru: Adat dan Kebudayaan Minangkabau* (konsep *Kato Nan Ampek*, *Adat Basandi Syarak*, dan budaya merantau).

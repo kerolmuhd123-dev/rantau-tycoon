@@ -60,4 +60,55 @@ describe('Tahap A boilerplate, dependency, and contract alignment', () => {
     expect(api).toContain("'title' | 'morning' | 'noon' | 'evening' | 'settlement' | 'gameover'");
     expect(api).toContain('panjarEmployeeId');
   });
+
+  it('ships all 27 pre-hackathon visual (exact PNG dimensions) and WAV audio assets', () => {
+    const readPngSize = (rel: string): [number, number] => {
+      const buf = fs.readFileSync(path.join(root, rel));
+      expect(buf.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      return [buf.readUInt32BE(16), buf.readUInt32BE(20)];
+    };
+
+    expect(readPngSize('public/assets/bg/lapau-interior.png')).toEqual([960, 540]);
+
+    const sprites = [
+      'koki.png',
+      'kasir.png',
+      'palung.png',
+      'cust-datuak.png',
+      'cust-mahasiswa.png',
+      'cust-adik.png',
+      'cust-sumando.png',
+    ];
+    for (const f of sprites) {
+      expect(readPngSize(`public/assets/sprites/${f}`)).toEqual([64, 64]);
+    }
+
+    const portraits = ['datuak.png', 'mahasiswa.png', 'adik.png', 'sumando.png', 'mamak.png'];
+    for (const f of portraits) {
+      expect(readPngSize(`public/assets/portraits/${f}`)).toEqual([128, 128]);
+    }
+
+    const icons = [
+      'rendang.png',
+      'dendeng.png',
+      'tunjang.png',
+      'ayam_pop.png',
+      'kakap.png',
+      'cabai.png',
+      'daging.png',
+      'kelapa.png',
+      'ayam_ikan.png',
+    ];
+    for (const f of icons) {
+      expect(readPngSize(`public/assets/icons/${f}`)).toEqual([48, 48]);
+    }
+
+    const audios = ['bgm-lapau.wav', 'coin.wav', 'plate.wav', 'chime.wav', 'alert.wav'];
+    for (const f of audios) {
+      const buf = fs.readFileSync(path.join(root, `public/assets/audio/${f}`));
+      expect(buf.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(buf.subarray(8, 12).toString('ascii')).toBe('WAVE');
+      expect(buf.length).toBeLessThan(1_000_000);
+    }
+  });
 });

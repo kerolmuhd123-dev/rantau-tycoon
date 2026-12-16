@@ -205,7 +205,7 @@ Seluruh file berikut disiapkan **sebelum 12 Desember pukul 10.00 WIB** agar 24 j
 2. **Sprites Kanvas (`public/assets/sprites/` — Static PNG `64×64` transparan, dianimasikan via *bobbing walk tween* di Phaser):** 7 file: `koki.png`, `kasir.png`, `palung.png`, `cust-datuak.png`, `cust-mahasiswa.png`, `cust-adik.png`, `cust-sumando.png`. *(Staf *Budi* tampil di UI Buku Mato; `BootScene` juga menyediakan fallback bentuk/warna otomatis bila file gambar gagal dimuat.)*
 3. **Portraits Dialog (`public/assets/portraits/` — 1 PNG `128×128` ekspresi netral per tokoh; mood ditampilkan lewat bingkai warna & badge emotikon):** 5 file: `datuak.png`, `mahasiswa.png`, `adik.png`, `sumando.png`, `mamak.png`.
 4. **Ikon (`public/assets/icons/` — PNG `48×48`):** 5 lauk (`rendang`, `dendeng`, `tunjang`, `ayam_pop`, `kakap`) + 4 bahan (`cabai`, `daging`, `kelapa`, `ayam_ikan`).
-5. **Audio (`public/assets/audio/`):** 1 BGM *loop* saluang/talempong lembut (`bgm-lapau.mp3`) + 4 SFX (`coin.mp3`, `plate.mp3`, `chime.mp3`, `alert.mp3`).
+5. **Audio (`public/assets/audio/`):** 1 BGM *loop* saluang/talempong lembut (`bgm-lapau.wav`) + 4 SFX (`coin.wav`, `plate.wav`, `chime.wav`, `alert.wav`).
 6. **Dataset Budaya & Skenario Pembuka (`data/`):**
    - `data/minang-lore.json` — **12 Kartu Tambo Literasi** (5 filosofi lauk, 4 kaidah *Kato Nan Ampek*, 3 pilar *Sistem Mato*) + sumber referensi.
    - `data/scenarios.json` — **12–16 Skenario Pembuka NPC** (3–4 skenario per `CustomerArchetype`, masing-masing berisi `openingLine`, `contextHint`, `expectedKatoStyle`, `dishId`, `targetLoreId`, dan `quickReplies: string[3]` sebagai bantuan cepat selain ketik bebas).
