@@ -1,0 +1,170 @@
+[
+  {
+    "id": "scn-datuak-rendang",
+    "archetype": "datuak",
+    "expectedKatoStyle": "mandaki",
+    "dishId": "rendang",
+    "targetLoreId": "lore-rendang",
+    "openingLine": "Salamaik siang, Nak. Harum bana randang di lapau ko. Kalau anak mudo tahu, apo makna ampek unsur bahan randang dalam adat kito?",
+    "contextHint": "Datuak adalah pemuka adat yang lebih tua. Sapa dengan hormat (Kato Mandaki) dan jelaskan makna empat unsur bahan rendang.",
+    "quickReplies": [
+      "Salamaik siang, Datuak. Ampun maaf kalau kurang, ampek unsurnyo dagiang lambang Niniak Mamak, santan Cadiak Pandai, lado Alim Ulama, dan bumbu masyarakat Minang.",
+      "Siang Pak, rendangnya dimasak lama pakai santan dan cabai biar gurih dan awet untuk perantau.",
+      "Halo Bos, ya jelas enak dong, rendang kami pakai daging segar dan bumbu rahasia."
+    ]
+  },
+  {
+    "id": "scn-datuak-tunjang",
+    "archetype": "datuak",
+    "expectedKatoStyle": "mandaki",
+    "dishId": "tunjang",
+    "targetLoreId": "lore-mandaki",
+    "openingLine": "Nak, lapau ko sadang rami bana. Ambo nio pasan Gulai Tunjang ciek, tapi tunggu agak lamo indak apo. Baa caro anak mudo manyambuik tamu tuo?",
+    "contextHint": "Datuak memperhatikan sikap dan kesantunan pelayanan kepada orang yang lebih tua (Kato Mandaki).",
+    "quickReplies": [
+      "Mohon maaf manunggu, Datuak. Silakan duduak di tampek nan nyaman dulu, Gulai Tunjang hangat sabanta lai kami hidangkan untuak Datuak.",
+      "Bentar ya Pak, masih ramai, nanti kalau sudah siap saya antar ke meja Bapak.",
+      "Sabar ya Oom, antre dulu sama yang lain soalnya koki lagi sibuk."
+    ]
+  },
+  {
+    "id": "scn-datuak-zakat",
+    "archetype": "datuak",
+    "expectedKatoStyle": "mandaki",
+    "dishId": "rendang",
+    "targetLoreId": "lore-zakat-abs",
+    "openingLine": "Alhamdulillah, usahonyo makin maju di rantau, Nak. Sabalun mambagi hasil Mato di hari ka-100 nanti, apo nan wajib didahulukan manuruik Adat Basandi Syarak?",
+    "contextHint": "Datuak menanyakan penerapan prinsip Adat Basandi Syarak dalam pembukuan 100 hari (Kato Mandaki).",
+    "quickReplies": [
+      "Terima kasih nasihatnyo, Datuak. InsyaAllah sabalun dibagi ka pemodal jo karyawan, kami sisihkan dulu zakat usaho 2,5 persen dari laba kotor supayo berkah.",
+      "Kami hitung dulu semua untung bersihnya Pak, lalu dibagi rata ke semua pekerja.",
+      "Yang penting modal balik cepat dulu Pak, urusan lain belakangan."
+    ]
+  },
+  {
+    "id": "scn-mhs-dendeng",
+    "archetype": "mahasiswa",
+    "expectedKatoStyle": "mandata",
+    "dishId": "dendeng",
+    "targetLoreId": "lore-dendeng",
+    "openingLine": "Eh kawan, kangen banget sama masakan kampung! Pesan Dendeng Balado dong. Ngomong-ngomong kenapa ya dulu orang Minang sering bawa dendeng waktu merantau?",
+    "contextHint": "Pelanggan adalah mahasiswa sebaya. Gunakan bahasa akrab namun tetap sopan (Kato Mandata).",
+    "quickReplies": [
+      "Siap kawan! Dendeng itu dagingnya diiris tipis dan dikeringkan dulu biar tahan lama di jalan jauh, terus disiram lado merah biar semangat merantaunya tetap menyala.",
+      "Iya ini dendeng balado paling laris di sini, silakan dicoba ya.",
+      "Waduh saya nggak sempat cerita, makan saja dulu nanti dingin."
+    ]
+  },
+  {
+    "id": "scn-mhs-ayampop",
+    "archetype": "mahasiswa",
+    "expectedKatoStyle": "mandata",
+    "dishId": "ayam_pop",
+    "targetLoreId": "lore-mandata",
+    "openingLine": "Bro, gue datang bareng anak-anak kos nih, pengen Ayam Pop yang nggak terlalu pedas. Sambil nunggu, boleh kan kita ngobrol santai soal buka usaha di rantau?",
+    "contextHint": "Teman sebaya mengajak mengobrol setara. Gunakan Kato Mandata yang hangat dan saling menghargai.",
+    "quickReplies": [
+      "Boleh banget kawan! Duduk santai aja, Ayam Pop hangat sama sambal lembutnya segera keluar—di rantau memang paling enak saling dukung sesama anak muda.",
+      "Silakan duduk, pesanan Ayam Pop kalian sedang disiapkan.",
+      "Mohon ampun beribu ampun Paduka, silakan menunggu hidangan hamba."
+    ]
+  },
+  {
+    "id": "scn-mhs-mato",
+    "archetype": "mahasiswa",
+    "expectedKatoStyle": "mandata",
+    "dishId": "tunjang",
+    "targetLoreId": "lore-sistem-mato",
+    "openingLine": "Aku anak ekonomi nih, sambil makan Gulai Tunjang jadi penasaran: katanya di RM Padang karyawannya bukan gaji tetap, tapi pakai Sistem Mato ya? Gimana tuh?",
+    "contextHint": "Kawan sebaya bertanya tentang konsep Sistem Mato. Jelaskan dengan ramah dan setara (Kato Mandata).",
+    "quickReplies": [
+      "Betul banget! Di Sistem Mato, laba bersih tiap 100 hari dibagi sesuai poin kontribusi atau Mato tiap jabatan—jadi semua tim ikut semangat menjaga kualitas dan menekan sisa lauk.",
+      "Iya, pokoknya tiap 100 hari nanti keuntungannya dibagi-bagi bareng karyawan.",
+      "Itu rahasia dapur kami, nggak usah terlalu kepo ya."
+    ]
+  },
+  {
+    "id": "scn-adik-ayampop",
+    "archetype": "adik_pelajar",
+    "expectedKatoStyle": "manurun",
+    "dishId": "ayam_pop",
+    "targetLoreId": "lore-ayam-pop",
+    "openingLine": "Kak, aku mau pesan Ayam Pop dong! Kok warnanya putih pucat ya, beda sama ayam goreng biasa? Itu memang asli dari Sumatera Barat, Kak?",
+    "contextHint": "Pelanggan adalah adik pelajar yang lebih muda. Jawab dengan lembut dan membimbing (Kato Manurun).",
+    "quickReplies": [
+      "Pertanyaan bagus, Dik! Ayam Pop terkenal dari Bukittinggi; ayamnya direbus dulu pakai air kelapa dan bawang putih lalu digoreng sebentar supaya dagingnya tetap lembut dan gurih.",
+      "Iya memang begitu warnanya dari sananya, dimakan pakai sambal tomat nanti enak.",
+      "Ya jelas lah, jangan banyak tanya, makan saja langsung."
+    ]
+  },
+  {
+    "id": "scn-adik-tunjang",
+    "archetype": "adik_pelajar",
+    "expectedKatoStyle": "manurun",
+    "dishId": "tunjang",
+    "targetLoreId": "lore-tunjang",
+    "openingLine": "Kak, Gulai Tunjang itu sebenarnya dari apa sih? Aku pengen coba buat tugas budaya sekolah, tapi agak ragu rasanya kayak gimana...",
+    "contextHint": "Adik pelajar sedang belajar untuk tugas sekolah. Gunakan Kato Manurun yang ramah dan memberi semangat.",
+    "quickReplies": [
+      "Jangan ragu, Dik! Gulai Tunjang dibuat dari kikil kaki sapi yang dimasak sabar dengan santan dan rempah—pelajaran budayanya, kita diajari menghargai rezeki dan mengolah setiap bahan jadi lezat.",
+      "Itu kikil sapi pakai kuah santan kuning, enak kok kalau dicoba.",
+      "Kalau ragu nggak usah pesan, nanti malah nggak habis."
+    ]
+  },
+  {
+    "id": "scn-adik-manurun",
+    "archetype": "adik_pelajar",
+    "expectedKatoStyle": "manurun",
+    "dishId": "dendeng",
+    "targetLoreId": "lore-manurun",
+    "openingLine": "Aduh, maaf Kak! Sendokku jatuh ke lantai pas mau ambil Dendeng Balado, aku nggak sengaja...",
+    "contextHint": "Adik pelajar merasa bersalah dan takut dimarahi. Tanggapi dengan lembut dan menenangkan (Kato Manurun).",
+    "quickReplies": [
+      "Tidak apa-apa, Dik, jangan takut ya. Biar Kakak ambilkan sendok baru yang bersih, pelan-pelan saja makannya biar tetap nyaman.",
+      "Ya sudah, nanti saya ganti sendoknya, lain kali hati-hati.",
+      "Duh ceroboh banget sih, bikin repot orang lagi kerja saja!"
+    ]
+  },
+  {
+    "id": "scn-sumando-kakap",
+    "archetype": "sumando",
+    "expectedKatoStyle": "malereang",
+    "dishId": "kakap",
+    "targetLoreId": "lore-kakap",
+    "openingLine": "Sore, Uda. Rencananya akhir pekan nanti keluarga besan mau mampir, saya ingin memesan Gulai Kepala Kakap. Apa istimewanya hidangan pesisir ini untuk jamuan keluarga?",
+    "contextHint": "Urang Sumando adalah kerabat yang disegani. Gunakan Kato Malereang yang halus, diplomatis, dan menjaga marwah.",
+    "quickReplies": [
+      "Sungguh kehormatan bagi lapau kami, Tuan. Gulai Kepala Kakap membawa kekayaan cita rasa Pasisia dengan asam kandis dan daun ruku-ruku—ibarat menyatukan harmoni Darek dan Pasisia di meja keluarga.",
+      "Gulai Kakap kami ikannya segar dan bumbunya pas untuk makan ramai-ramai.",
+      "Kalau mau pesan banyak ya bayar DP dulu biar gampang."
+    ]
+  },
+  {
+    "id": "scn-sumando-malereang",
+    "archetype": "sumando",
+    "expectedKatoStyle": "malereang",
+    "dishId": "dendeng",
+    "targetLoreId": "lore-malereang",
+    "openingLine": "Maaf sebelumnya, masakannya sangat sedap, hanya saja sambal Dendeng Balado hari ini rasanya agak sedikit kuat pedasnya bagi mertua saya yang ikut makan...",
+    "contextHint": "Situasi sensitif dari pihak yang disegani (Urang Sumando). Tanggapi diplomatis dan halus sesuai Kato Malereang (raso jo pareso).",
+    "quickReplies": [
+      "Terima kasih atas ingatan halusnyo, Tuan—elok bana masukan untuk menjaga raso jo pareso. Izinkan kami hidangkan sambal tomat lembut Ayam Pop sebagai pendamping agar beliau tetap nyaman menikmati santapan.",
+      "Oh begitu ya, maaf kalau terlalu pedas, nanti kami kurangi cabainya.",
+      "Namanya juga masakan Padang, memang harus pedas dong."
+    ]
+  },
+  {
+    "id": "scn-sumando-panjar",
+    "archetype": "sumando",
+    "expectedKatoStyle": "malereang",
+    "dishId": "kakap",
+    "targetLoreId": "lore-panjar-rantau",
+    "openingLine": "Alhamdulillah lapau ini ramai. Sekadar berbincang halus sesama keluarga kongsi, bagaimana cara menjaga agar uang panjar pekerja tetap rukun dan tidak menimbulkan salah paham saat hari ke-100?",
+    "contextHint": "Pertanyaan sensitif soal keuangan kongsi dari Urang Sumando/keluarga pemodal. Jawab diplomatis dan transparan (Kato Malereang).",
+    "quickReplies": [
+      "Sangat tepat perhatian Tuan—ibarat menimbang sama berat, setiap panjar dicatat terbuka dengan tanggal serta alasannya, lalu dipotong langsung dari hak Mato pekerja yang bersangkutan tanpa mengurangi laba bersama.",
+      "Tenang saja, semua kasbon dicatat di sistem jadi tidak bakal hilang.",
+      "Jangan khawatir soal uang, saya jamin tidak ada yang curang."
+    ]
+  }
+]

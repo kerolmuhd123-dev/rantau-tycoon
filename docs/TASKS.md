@@ -10,7 +10,7 @@
 ## Tahap A — Pra-Lomba (100% Legal Pasal 12A)
 - [x] Boilerplate kosong Next.js + Phaser 3 + Gemini SDK + shadcn/ui + Vitest
 - [x] File koordinasi 4 Antigravity (`GEMINI.md`, `docs/*`, `README.md` template)
-- [ ] Dataset budaya (`data/minang-lore.json`) & skenario NPC (`data/scenarios.json`) + tes integritas
+- [x] Dataset budaya (`data/minang-lore.json`) & skenario NPC (`data/scenarios.json`) + tes integritas
 - [ ] Aset visual & audio (27 file di `docs/ASSET_CHECKLIST.md`) + catat sumber di `docs/CREDITS.md`
 - [ ] Buat repo GitHub **Publik**, push Tahap A, dan pastikan keempat anggota sudah `git clone` + tes `npm.cmd run build`
 - [ ] Siapkan Gemini API Key (rekomendasi: 1 key untuk pengembangan, 1 key cadangan khusus demo panggung) + koneksi proyek Vercel

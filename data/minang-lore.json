@@ -1,0 +1,110 @@
+[
+  {
+    "id": "lore-rendang",
+    "category": "kuliner",
+    "title": "Filosofi Empat Unsur Randang",
+    "minangTerm": "Randang Dagiang",
+    "summary": "Rendang dimasak perlahan melalui teknik marandang (gulai menjadi kalio lalu kering) dengan santan dan rempah hingga tahan lama sebagai bekal perantau Minangkabau.",
+    "culturalLesson": "Empat bahan utamanya melambangkan masyarakat Minang: daging (Niniak Mamak), kelapa/santan (Cadiak Pandai), cabai (Alim Ulama yang tegas), dan bumbu rempah (kesatuan masyarakat).",
+    "sourceRef": "Dokumentasi Kuliner Tradisional Sumatera Barat & A.A. Navis, Alam Terkembang Jadi Guru"
+  },
+  {
+    "id": "lore-dendeng",
+    "category": "kuliner",
+    "title": "Dendeang Balado & Ketangguhan Perantau",
+    "minangTerm": "Dendeang Balado",
+    "summary": "Irisan tipis daging sapi yang dikeringkan lalu digoreng renyah dan disiram lado merah tumbuk kasar bersama bawang merah serta sedikit perasan jeruk nipis.",
+    "culturalLesson": "Pengawetan daging secara kering lahir dari kebutuhan bekal perjalanan jauh saat marantau, memadukan ketahanan pangan dengan keberanian rasa pedas khas Ranah Minang.",
+    "sourceRef": "Dokumentasi Kuliner Tradisional Sumatera Barat"
+  },
+  {
+    "id": "lore-tunjang",
+    "category": "kuliner",
+    "title": "Gulai Tunjang & Hemat Rezeki",
+    "minangTerm": "Gulai Tunjang / Kikil",
+    "summary": "Olahan kaki sapi yang direbus lama hingga empuk dalam kuah santan kuning kaya kunyit, serai, asam kandis, dan daun kunyit.",
+    "culturalLesson": "Mengajarkan nilai cermat dan tidak menyia-nyiakan rezeki: bagian ternak yang keras diolah dengan sabar dan rempah menjadi hidangan bernilai tinggi.",
+    "sourceRef": "Dokumentasi Kuliner Tradisional Sumatera Barat"
+  },
+  {
+    "id": "lore-ayam-pop",
+    "category": "kuliner",
+    "title": "Ayam Pop Bukittinggi",
+    "minangTerm": "Ayam Pop",
+    "summary": "Hidangan khas yang dipopulerkan di Bukittinggi sekitar pertengahan abad ke-20; ayam direbus dengan air kelapa dan bawang putih lalu digoreng singkat hingga tetap pucat lembut.",
+    "culturalLesson": "Membuktikan bahwa budaya kuliner Minangkabau terus berinovasi lintas generasi dengan kelembutan rasa alami, disajikan bersama sambal tomat-cabai halus.",
+    "sourceRef": "Arsip Kuliner Bukittinggi, Sumatera Barat"
+  },
+  {
+    "id": "lore-kakap",
+    "category": "kuliner",
+    "title": "Gulai Kapalo Kakap Pesisir",
+    "minangTerm": "Gulai Kapalo Kakap",
+    "summary": "Sajian istimewa kawasan pesisir Sumatera Barat (Padang, Pariaman, Pesisir Selatan) yang memadukan kepala ikan kakap segar dengan santan, asam kandis, dan daun ruku-ruku.",
+    "culturalLesson": "Menampilkan kekayaan geografis Minangkabau yang menyatukan tradisi Darek (pedalaman) dan Pasisia (pesisir) dalam satu meja hidang.",
+    "sourceRef": "Dokumentasi Kuliner Pesisir Sumatera Barat"
+  },
+  {
+    "id": "lore-mandaki",
+    "category": "kato",
+    "title": "Kato Mandaki — Santun ke yang Lebih Tua",
+    "minangTerm": "Kato Mandaki",
+    "summary": "Kaidah bertutur kepada orang yang lebih tua, orang tua, guru, maupun pemuka adat seperti Datuak dan Niniak Mamak.",
+    "culturalLesson": "Gunakan sapaan hormat, nada rendah hati, bahasa halus dan runtut, serta dahulukan mendengar sebelum menyampaikan pendapat.",
+    "sourceRef": "A.A. Navis, Alam Terkembang Jadi Guru: Adat dan Kebudayaan Minangkabau"
+  },
+  {
+    "id": "lore-mandata",
+    "category": "kato",
+    "title": "Kato Mandata — Akrab ke Teman Sebaya",
+    "minangTerm": "Kato Mandata",
+    "summary": "Kaidah bertutur kepada kawan sebaya, rekan seperantauan, atau mitra kerja yang setara kedudukannya.",
+    "culturalLesson": "Berbicara terbuka, hangat, dan setara, namun tetap menjaga batas kesopanan serta saling menghargai perasaan lawan bicara.",
+    "sourceRef": "A.A. Navis, Alam Terkembang Jadi Guru: Adat dan Kebudayaan Minangkabau"
+  },
+  {
+    "id": "lore-manurun",
+    "category": "kato",
+    "title": "Kato Manurun — Lembut ke yang Lebih Muda",
+    "minangTerm": "Kato Manurun",
+    "summary": "Kaidah bertutur kepada yang lebih muda seperti adik, pelajar, kamanakan, atau rekan kerja junior.",
+    "culturalLesson": "Sampaikan arahan dengan nada lembut, sabar, penuh kasih sayang, dan membimbing—bukan dengan bentakan atau meremehkan.",
+    "sourceRef": "A.A. Navis, Alam Terkembang Jadi Guru: Adat dan Kebudayaan Minangkabau"
+  },
+  {
+    "id": "lore-malereang",
+    "category": "kato",
+    "title": "Kato Malereang — Diplomatis & Penuh Kiasan",
+    "minangTerm": "Kato Malereang",
+    "summary": "Kaidah bertutur kepada pihak yang disegani karena ikatan kekerabatan atau dalam situasi sensitif, seperti urang sumando, mintuo, ipar, dan besan.",
+    "culturalLesson": "Gunakan ungkapan halus, kiasan, atau petatah-petitih yang menjaga marwah dan perasaan kedua belah pihak (raso jo pareso).",
+    "sourceRef": "A.A. Navis, Alam Terkembang Jadi Guru: Adat dan Kebudayaan Minangkabau"
+  },
+  {
+    "id": "lore-sistem-mato",
+    "category": "mato",
+    "title": "Sistem Mato — Kongsi Bagi Hasil 100 Hari",
+    "minangTerm": "Sistem Mato (100 Hari)",
+    "summary": "Sistem manajemen khas Rumah Makan Padang yang membagikan laba bersih usaha setiap 100 hari berdasarkan bobot poin kontribusi (Mato) tiap jabatan, bukan sekadar gaji kaku.",
+    "culturalLesson": "Karena nilai per 1 Mato naik saat profit terjaga dan sisa makanan ditekan, seluruh pekerja—dari koki, kasir, palung, hingga pencuci piring—merasa memiliki usaha bersama.",
+    "sourceRef": "Literatur Ekonomi Tradisional & Manajemen Rumah Makan Padang"
+  },
+  {
+    "id": "lore-zakat-abs",
+    "category": "mato",
+    "title": "Zakat Usaha 2,5% & Adat Basandi Syarak",
+    "minangTerm": "Zakat Usaho 2,5%",
+    "summary": "Sebelum laba usaha 100 hari dibagikan kepada Pemodal dan Pengelola, disisihkan terlebih dahulu zakat sebesar 2,5% dari laba kotor positif.",
+    "culturalLesson": "Mewujudkan falsafah Adat Basandi Syarak, Syarak Basandi Kitabullah langsung dalam tata kelola keuangan: keberkahan dan kepedulian sosial mendahului pembagian keuntungan.",
+    "sourceRef": "Literatur Sistem Mato Rumah Makan Padang & Falsafah ABS-SBK"
+  },
+  {
+    "id": "lore-panjar-rantau",
+    "category": "mato",
+    "title": "Panjar Transparan & Amanah di Rantau",
+    "minangTerm": "Panjar Kongsi",
+    "summary": "Selama siklus 100 hari berjalan, karyawan yang memiliki keperluan mendesak dapat mengambil uang muka (panjar) yang dicatat terbuka dan dipotong dari jatah Matonya di hari ke-100.",
+    "culturalLesson": "Panjar adalah hak uang muka pekerja—bukan beban yang mengurangi laba kongsi—sehingga pencatatan transparan menjaga kerukunan dan saling percaya di tanah rantau.",
+    "sourceRef": "Literatur Sistem Mato & Etos Merantau Minangkabau"
+  }
+]
