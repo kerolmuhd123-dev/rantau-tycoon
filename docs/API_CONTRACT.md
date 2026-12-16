@@ -32,7 +32,7 @@ export type MoodType = 'happy' | 'neutral' | 'upset';
 ### Commands (React → Phaser)
 | Event Name | Payload | Efek di `LapauScene` |
 | :--- | :--- | :--- |
-| `phase:change` | `{ phase: 'morning' \| 'noon' \| 'evening' \| 'settlement'; day: number }` | Ubah tint pencahayaan pagi/siang/sore/malam. |
+| `phase:change` | `{ phase: 'title' \| 'morning' \| 'noon' \| 'evening' \| 'settlement' \| 'gameover'; day: number }` | Ubah tint pencahayaan pagi/siang/sore/malam, serta bersihkan antrean pelanggan pada `'title'` atau `'gameover'`. |
 | `etalase:update` | `{ dishes: Array<{ id: DishId; portions: number }> }` | Update visual tumpukan piring 5 lauk di etalase kaca. |
 | `service:start` | `{ customers: Array<{ id: string; archetype: CustomerArchetype; dishId: DishId; scenarioId: string; isSpecial: boolean }> }` | Spawn antrean pelanggan, gerakkan *Palung* antar piring, munculkan ikon `!` pada pelanggan spesial. |
 | `npc:react` | `{ customerId: string; mood: MoodType; cashDelta: number; repDelta: number }` | Tampilkan emotikon reaksi, teks melayang `+Rp / +Rep`, dan SFX. |
@@ -54,15 +54,17 @@ Semua endpoint menerima `Content-Type: application/json`, memvalidasi input & ou
 ### 3.1 `POST /api/ai/dialogue`
 Menilai dialog bebas pemain terhadap *Kato Nan Ampek* & literasi kuliner/adat Minang (single-turn).
 
-**Request JSON:**
+**Request JSON (`openingLine`, `scenarioId`, dan `targetLoreId` diambil langsung dari `data/scenarios.json`):**
 ```json
 {
   "round": 1,
   "day": 33,
   "customerArchetype": "datuak",
   "dishId": "rendang",
-  "scenarioPrompt": "Wah, harum rendangnya! Apa rahasia rendang Minang tahan lama untuk perantau?",
+  "scenarioId": "scn-datuak-rendang",
+  "openingLine": "Salamaik siang, Nak. Harum bana randang di lapau ko. Kalau anak mudo tahu, apo makna ampek unsur bahan randang dalam adat kito?",
   "expectedKatoStyle": "mandaki",
+  "targetLoreId": "lore-rendang",
   "playerMessage": "Salamaik siang Datuak, rendang dimasak lamo jo santan karambia sampai kariang jadi awet untuak bekal marantau.",
   "chosenKatoStyle": "mandaki",
   "unlockedLoreIds": []
@@ -83,7 +85,7 @@ Menilai dialog bebas pemain terhadap *Kato Nan Ampek* & literasi kuliner/adat Mi
   "unlockLoreId": "lore-rendang"
 }
 ```
-**Bounds:** `katoGrade`: `'tepat' | 'kurang_tepat' | 'keliru'`, `culturalScore`: `0..100`, `reputationDelta`: `-10..15`, `bonusTipRp`: `0..150_000`.
+**Bounds:** `katoGrade`: `'tepat' | 'kurang_tepat' | 'keliru'`, `culturalScore`: `0..100`, `reputationDelta`: `-10..15`, `bonusTipRp`: `0..150_000`. Jika `katoGrade !== 'keliru'`, `unlockLoreId` divalidasi harus berada dalam daftar 12 ID valid `data/minang-lore.json` (default ke `targetLoreId` bila belum terbuka).
 
 ### 3.2 `POST /api/ai/event`
 Menghasilkan 1 peristiwa dinamis & dilema khas perantauan/kongsi di Fase Sore.
@@ -135,15 +137,18 @@ Menghasilkan 1 peristiwa dinamis & dilema khas perantauan/kongsi di Fase Sore.
   ]
 }
 ```
-**Bounds:** `choices.length === 3`, `cashDelta`: `-2_000_000..2_000_000` (HANYA non-panjar!), `reputationDelta`: `-15..15`, `moraleDelta`: `-15..15`, `panjarAmount`: `0..1_000_000`.
+**Bounds & Invarian *Panjar*:** `choices.length === 3`, `cashDelta`: `-2_000_000..2_000_000` (HANYA non-panjar!), `reputationDelta`: `-15..15`, `moraleDelta`: `-15..15`, `panjarAmount`: `0..1_000_000`. **Aturan `panjarEmployeeId`:** Jika `panjarAmount > 0`, `panjarEmployeeId` WAJIB valid (`'beni' | 'sari' | 'rian' | 'budi'`); jika `panjarEmployeeId` `null`/kosong/tidak valid atau `panjarAmount <= 0`, `clampEventEffects()` menormalkan `panjarAmount = 0` dan `panjarEmployeeId = null`.
 
 ### 3.3 `POST /api/ai/evaluate`
 Menghasilkan rapor kepemimpinan *AI Mentor Mamak*, gelar Saudagar, dan *petatah-petitih* di Hari ke-100 (atau saat *Game Over*).
 
-**Request JSON:**
+**Request JSON (`decisionLog` bertipe `DecisionLogEntry[]`):**
 ```json
 {
   "mode": "demo",
+  "isGameOver": false,
+  "gameOverReason": null,
+  "finalDay": 100,
   "settlementSummary": {
     "grossProfit": 61538462,
     "zakatAmount": 1538462,
@@ -155,9 +160,12 @@ Menghasilkan rapor kepemimpinan *AI Mentor Mamak*, gelar Saudagar, dan *petatah-
   "katoCorrectCount": 4,
   "katoTotalCount": 5,
   "unlockedLoreCount": 8,
-  "decisionLog": ["Memberi panjar Ajo Rian secara transparan"]
+  "decisionLog": [
+    { "round": 1, "day": 33, "phase": "evening", "summary": "Memberi panjar Ajo Rian Rp 500.000 secara transparan" }
+  ]
 }
 ```
+*(Saat kalah dini: `isGameOver: true`, `gameOverReason: 'cash' | 'reputation' | 'morale'`, `finalDay < 100`.)*
 
 **Response JSON (HTTP 200):**
 ```json

@@ -143,7 +143,7 @@ Seluruh 4 kaidah *Kato Nan Ampek* dapat dipelajari & diuji secara langsung melal
 ### 5.3 Kontrak `EventBus` (`src/game/event-bus.ts`)
 
 1. **React → Phaser (`Commands`):**
-   - `phase:change` → `{ phase: 'morning' | 'noon' | 'evening' | 'settlement', day: number }`
+   - `phase:change` → `{ phase: 'title' | 'morning' | 'noon' | 'evening' | 'settlement' | 'gameover', day: number }`
    - `etalase:update` → `{ dishes: Array<{ id: DishId; portions: number }> }`
    - `service:start` → `{ customers: Array<{ id: string; archetype: CustomerArchetype; dishId: DishId; scenarioId: string; isSpecial: boolean }> }`
    - `npc:react` → `{ customerId: string; mood: 'happy' | 'neutral' | 'upset'; cashDelta: number; repDelta: number }`
@@ -194,9 +194,9 @@ Semua endpoint memakai `@google/genai` (`process.env.GEMINI_MODEL || 'gemini-2.5
 
 | Endpoint | Input | Output Tervalidasi & Clamped |
 | :--- | :--- | :--- |
-| **`POST /api/ai/dialogue`** | `{ round, day, customerArchetype, dishId, scenarioPrompt, expectedKatoStyle, playerMessage, chosenKatoStyle, unlockedLoreIds }` | `{ isFallback, npcReply, katoGrade: 'tepat' \| 'kurang_tepat' \| 'keliru', culturalScore: 0..100, mood: 'happy' \| 'neutral' \| 'upset', reputationDelta: -10..15, bonusTipRp: 0..150000, learningNote, unlockLoreId: string \| null }` |
+| **`POST /api/ai/dialogue`** | `{ round, day, customerArchetype, dishId, scenarioId, openingLine, expectedKatoStyle, targetLoreId, playerMessage, chosenKatoStyle, unlockedLoreIds }` | `{ isFallback, npcReply, katoGrade: 'tepat' \| 'kurang_tepat' \| 'keliru', culturalScore: 0..100, mood: 'happy' \| 'neutral' \| 'upset', reputationDelta: -10..15, bonusTipRp: 0..150000, learningNote, unlockLoreId: string \| null }` |
 | **`POST /api/ai/event`** | `{ round, day, cash, reputation, teamMorale, highestPriceIngredient, highestWasteDish, pastEventThemes, employees }` | `{ isFallback, title, narrative, culturalContext, category: 'pasar' \| 'karyawan' \| 'budaya' \| 'pelanggan', choices: [3 opsi] }` — tiap opsi punya `{ id, label, katoHint, effects: { cashDelta (-2jt..+2jt, non-panjar), reputationDelta (-15..+15), moraleDelta (-15..+15), panjarEmployeeId?, panjarAmount? (0..1jt), panjarReason?, unlockLoreId? }, outcomeText }` |
-| **`POST /api/ai/evaluate`** | `{ mode, settlementSummary, teamMorale, totalFoodWastePortions, katoCorrectCount, katoTotalCount, unlockedLoreCount, decisionLog }` | `{ isFallback, titleRank, mamakSpeech, strengths: string[2..3], improvements: string[2], petatahPetitih: { minang, arti } }` |
+| **`POST /api/ai/evaluate`** | `{ mode, isGameOver, gameOverReason, finalDay, settlementSummary, teamMorale, totalFoodWastePortions, katoCorrectCount, katoTotalCount, unlockedLoreCount, decisionLog }` | `{ isFallback, titleRank, mamakSpeech, strengths: string[2..3], improvements: string[2], petatahPetitih: { minang, arti } }` |
 
 ### 5.6 Paket Persiapan Pra-Lomba *(Wajib Siap Sebelum Jam ke-0 — Legal Pasal 12A)*
 
@@ -208,21 +208,21 @@ Seluruh file berikut disiapkan **sebelum 12 Desember pukul 10.00 WIB** agar 24 j
 5. **Audio (`public/assets/audio/`):** 1 BGM *loop* saluang/talempong lembut (`bgm-lapau.mp3`) + 4 SFX (`coin.mp3`, `plate.mp3`, `chime.mp3`, `alert.mp3`).
 6. **Dataset Budaya & Skenario Pembuka (`data/`):**
    - `data/minang-lore.json` — **12 Kartu Tambo Literasi** (5 filosofi lauk, 4 kaidah *Kato Nan Ampek*, 3 pilar *Sistem Mato*) + sumber referensi.
-   - `data/scenarios.json` — **12–16 Skenario Pembuka NPC** (3–4 skenario per `CustomerArchetype`, masing-masing berisi `scenarioPrompt`, `expectedKatoStyle`, `dishId`, `targetLoreId`, dan `quickReplies: string[3]` sebagai bantuan cepat selain ketik bebas).
+   - `data/scenarios.json` — **12–16 Skenario Pembuka NPC** (3–4 skenario per `CustomerArchetype`, masing-masing berisi `openingLine`, `contextHint`, `expectedKatoStyle`, `dishId`, `targetLoreId`, dan `quickReplies: string[3]` sebagai bantuan cepat selain ketik bebas).
 7. **Boilerplate Kosong:** Repo GitHub publik berisi `create-next-app` + Tailwind + shadcn/ui + install `phaser`, `@google/genai`, `zod` + `GEMINI.md` & `docs/` (tanpa satu baris pun kode gameplay/Phaser Scene/AI!).
 
 ---
 
 ## 6. Pembagian Kerja 4 Orang & Sinkronisasi Antigravity (24 Jam)
 
-Semua anggota bekerja di **1 repository GitHub Publik** dengan kontrak bersama `src/lib/types.ts` (dikunci pada Jam ke-1 setelah *kick-off*) dan **commit bertahap dari 4 akun GitHub** (Pasal 17 ayat 4).
+Semua anggota bekerja di **1 repository GitHub Publik** dengan kontrak bersama `src/lib/types.ts`, `src/lib/constants.ts`, `src/lib/schemas.ts`, dan `tests/lib/schemas.test.ts` (dikunci pada Jam 0–2 di branch `main` setelah *kick-off*) dan **commit bertahap dari 4 akun GitHub** (Pasal 17 ayat 4).
 
 | Role | Branch Git | Batas Folder Milik Sendiri | Tanggung Jawab 24 Jam |
 | :--- | :--- | :--- | :--- |
-| **Role 1 — Phaser 3 Scene & Audio** | `feat/role1-phaser-scene` | `src/game/**`, `src/components/game/PhaserContainer.tsx` | *BootScene* (loader + fallback grafis) & *LapauScene* (`960×540`), etalase piring dinamis, animasi *tween* pelanggan & *Palung*, tint waktu Pagi–Malam, klik NPC `!`, emotikon reaksi + teks koin melayang, dan audio BGM/SFX lewat `EventBus`. |
-| **Role 2 — React HUD, UI Fase & Buku Literasi** | `feat/role2-ui-hud` | `src/app/page.tsx`, `src/components/hud/*`, `src/components/phases/*`, `src/components/lore/*` | Layar Judul (Mode Penuh & Mode Demo Juri), HUD status, modal **Fase Pagi** (Pasar & slider porsi harian), modal **Dialog AI *Kato Nan Ampek*** (ketik bebas + 3 bantuan cepat + tag Kato), modal **Event Sore**, papan **Tutup Buku Sistem Mato** (termasuk toggle simulasi 50:50 / 55:45 & riwayat panjar), dan drawer **Buku Tambo Literasi (12 kartu)**. |
-| **Role 3 — Game Engine & AI Engineer** | `feat/role3-engine-ai` | `src/lib/game-engine.ts`, `src/lib/mato-calc.ts`, `src/lib/store.ts`, `src/lib/schemas.ts`, `src/lib/ai/*`, `src/app/api/ai/**` | State store + `localStorage` auto-save, kalkulasi deterministik *rolling daily* + *Sistem Mato* (+ unit test untuk bukti pengujian Pasal 18!), serta 3 endpoint Gemini AI (`dialogue`, `event`, `evaluate`) dengan grounding `minang-lore.json`, Zod clamping, dan timeout+fallback 10s. |
-| **Role 4 — Integrasi, Balancing, QA & Berkas Wajib** | `feat/role4-qa-docs` | `docs/*`, `GEMINI.md`, `README.md` *(aset & `data/*.json` sudah siap di Tahap A; Role 4 tuning balancing di 24 jam)* | Koordinasi *merge* tiap 2–3 jam, balancing ekonomi Mode Penuh & Mode Demo 3 Babak, playtest 100 hari berulang & dokumentasi hasil pengujian (Pasal 18 #6), deploy Vercel, rekam **Video Demo Cadangan ≤ 2 menit**, serta finalisasi `README.md`, `Dokumentasi_NamaTim.pdf`, `Presentasi_NamaTim`, dan `SuratKeaslian_NamaTim.pdf`. |
+| **Role 1 — Phaser 3 Scene & Audio** | `feat/role1-phaser-scene` | `src/game/**`, `src/components/game/PhaserContainer.tsx`, `tests/game/**` | *BootScene* (loader + fallback grafis) & *LapauScene* (`960×540`), etalase piring dinamis, animasi *tween* pelanggan & *Palung*, tint waktu Pagi–Malam, klik NPC `!`, emotikon reaksi + teks koin melayang, dan audio BGM/SFX lewat `EventBus`. |
+| **Role 2 — React HUD, UI Fase & Buku Literasi** | `feat/role2-ui-hud` | `src/components/hud/**`, `src/components/phases/**`, `src/components/lore/**` | Layar Judul (Mode Penuh & Mode Demo Juri), HUD status, modal **Fase Pagi** (Pasar & slider porsi harian), modal **Dialog AI *Kato Nan Ampek*** (ketik bebas + 3 bantuan cepat + tag Kato), modal **Event Sore**, papan **Tutup Buku Sistem Mato** (termasuk toggle simulasi 50:50 / 55:45 & riwayat panjar), dan drawer **Buku Tambo Literasi (12 kartu)**. |
+| **Role 3 — Game Engine & AI Engineer** | `feat/role3-engine-ai` | `src/lib/game-engine.ts`, `src/lib/mato-calc.ts`, `src/lib/store.ts`, `src/lib/ai/**`, `src/app/api/ai/**`, `tests/lib/**` *(selain `schemas.test.ts`)*, `tests/api/**` | State store + `localStorage` auto-save, kalkulasi deterministik *rolling daily* + *Sistem Mato* (+ unit test untuk bukti pengujian Pasal 18!), serta 3 endpoint Gemini AI (`dialogue`, `event`, `evaluate`) dengan grounding `minang-lore.json`, Zod clamping, dan timeout+fallback 10s. |
+| **Role 4 — Integrasi, Balancing, QA & Berkas Wajib** | `feat/role4-qa-docs` + `main` | `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/ui/**`, `data/**`, `docs/**`, `GEMINI.md`, `README.md`, `tests/data/**`, `tests/setup/**` | Perakitan `src/app/page.tsx`, koordinasi *merge* tiap 2–3 jam, balancing ekonomi Mode Penuh & Mode Demo 3 Babak, playtest 100 hari berulang & dokumentasi hasil pengujian (Pasal 18 #6), deploy Vercel, rekam **Video Demo Cadangan ≤ 2 menit**, serta finalisasi `README.md`, `Dokumentasi_NamaTim.pdf`, `Presentasi_NamaTim`, dan `SuratKeaslian_NamaTim.pdf`. |
 
 ---
 

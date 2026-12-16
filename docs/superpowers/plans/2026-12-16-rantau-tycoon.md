@@ -38,7 +38,7 @@
 ## File Structure
 
 ### Tahap A — Pra-Lomba *(Legal Pasal 12A — Root: `C:\Users\asus\.gemini\antigravity\scratch\rantau-tycoon`)*
-- `package.json`, `tsconfig.json`, `next.config.ts`, `vitest.config.ts`, `.env.example`, `.gitignore` — Boilerplate kosong Next.js App Router + Tailwind + Vitest + dependensi terpasang (`phaser`, `@google/genai`, `zod`, `zustand`, `lucide-react`).
+- `package.json`, `tsconfig.json`, `next.config.ts`, `vitest.config.mts`, `.env.example`, `.gitignore` — Boilerplate kosong Next.js App Router + Tailwind + Vitest + dependensi terpasang (`phaser@^3.90.0`, `@google/genai`, `zod`, `zustand`, `lucide-react`).
 - `GEMINI.md` — Aturan main otomatis untuk 4 Antigravity (stack, batas folder per Role, aturan deterministik vs AI, larangan Pasal 12B).
 - `docs/SPEC.md` — Salinan dokumen desain final (`rantau-tycoon-design.md`).
 - `docs/API_CONTRACT.md` — Kontrak lengkap `EventBus` & 3 endpoint AI (`/api/ai/dialogue`, `/api/ai/event`, `/api/ai/evaluate`).
@@ -55,7 +55,7 @@
 - **Role 3 (`feat/role3-engine-ai`):** `src/lib/mato-calc.ts`, `src/lib/game-engine.ts`, `src/lib/store.ts`, `src/lib/ai/gemini.ts`, `src/lib/ai/fallbacks.ts`, `src/app/api/ai/dialogue/route.ts`, `src/app/api/ai/event/route.ts`, `src/app/api/ai/evaluate/route.ts`, plus unit test di `tests/lib/*` & `tests/api/*`.
 - **Role 1 (`feat/role1-phaser-scene`):** `src/game/event-bus.ts`, `src/game/config.ts`, `src/game/scenes/BootScene.ts`, `src/game/scenes/LapauScene.ts`, `src/components/game/PhaserContainer.tsx`, `tests/game/event-bus.test.ts`.
 - **Role 2 (`feat/role2-ui-hud`):** `src/components/hud/TopHud.tsx`, `src/components/phases/TitleScreen.tsx`, `src/components/phases/MorningModal.tsx`, `src/components/phases/DialogueModal.tsx`, `src/components/phases/EveningEventModal.tsx`, `src/components/phases/SettlementModal.tsx`, `src/components/lore/TamboDrawer.tsx`.
-- **Role 4 + Integrasi (`main`):** `src/app/page.tsx`, `src/app/layout.tsx`, `docs/TEST_REPORT.md`, `README.md` (finalisasi), `Dokumentasi_NamaTim.pdf`, `Presentasi_NamaTim`, `SuratKeaslian_NamaTim.pdf`, video cadangan ≤ 2 menit.
+- **Role 4 + Integrasi (`main`):** `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/ui/**`, `docs/TEST_REPORT.md`, `README.md` (finalisasi), `Dokumentasi_NamaTim.pdf`, `Presentasi_NamaTim`, `SuratKeaslian_NamaTim.pdf`, video cadangan ≤ 2 menit.
 
 ---
 

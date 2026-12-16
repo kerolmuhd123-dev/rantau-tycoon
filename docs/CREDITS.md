@@ -9,7 +9,8 @@ Daftar seluruh library open-source, model AI, aset visual/audio, dan referensi b
 | React & React DOM | UI library | MIT | https://react.dev |
 | Phaser 3 | HTML5 2D Game Engine (`LapauScene`) | MIT | https://phaser.io |
 | Tailwind CSS | Utility-first CSS framework | MIT | https://tailwindcss.com |
-| shadcn/ui & Radix UI | Komponen UI aksesibel | MIT | https://ui.shadcn.com |
+| shadcn/ui & `@base-ui/react` | Komponen UI aksesibel (`base-nova`) | MIT | https://ui.shadcn.com & https://base-ui.com |
+| `cn` | Utility penggabung kelas Tailwind | MIT | https://www.npmjs.com/package/cn |
 | Lucide React | Set ikon UI | ISC | https://lucide.dev |
 | Zustand | Client state management | MIT | https://zustand.docs.pmnd.rs |
 | Zod | Validasi & clamping skema runtime | MIT | https://zod.dev |
