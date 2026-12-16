@@ -51,12 +51,12 @@ Keempat anggota tim menggunakan Google Antigravity di repository yang sama. **Se
 Kontrak bersama yang dikunci pada **Jam 0–2 di branch `main`** sebelum 4 tim memisah branch: `src/lib/types.ts`, `src/lib/constants.ts`, `src/lib/schemas.ts`, dan `tests/lib/schemas.test.ts`.
 Setelah itu, jangan mengedit file di luar area Role kamu tanpa koordinasi tim:
 
-| Role | Branch | Folder Milik Sendiri |
-| :--- | :--- | :--- |
-| **Role 1 — Phaser 3 Scene & Audio** | `feat/role1-phaser-scene` | `src/game/**`, `src/components/game/PhaserContainer.tsx`, `tests/game/**` |
-| **Role 2 — React HUD, UI Fase & Tambo** | `feat/role2-ui-hud` | `src/components/hud/**`, `src/components/phases/**`, `src/components/lore/**` |
-| **Role 3 — Game Engine & AI Engineer** | `feat/role3-engine-ai` | `src/lib/mato-calc.ts`, `src/lib/game-engine.ts`, `src/lib/store.ts`, `src/lib/ai/**`, `src/app/api/ai/**`, `tests/lib/**` *(selain `schemas.test.ts`)*, `tests/api/**` |
-| **Role 4 — Integrasi, QA & Submission** | `feat/role4-qa-docs` + `main` | `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/ui/**`, `data/**`, `docs/**`, `GEMINI.md`, `README.md`, `tests/data/**`, `tests/setup/**` |
+| Role | PIC | Branch | Folder Milik Sendiri |
+| :--- | :--- | :--- | :--- |
+| **Role 1 — Phaser 3 Scene & Audio** | **Adit** | `feat/role1-phaser-scene` | `src/game/**`, `src/components/game/PhaserContainer.tsx`, `tests/game/**` |
+| **Role 2 — React HUD, UI Fase & Tambo** | **Rutje** | `feat/role2-ui-hud` | `src/components/hud/**`, `src/components/phases/**`, `src/components/lore/**` |
+| **Role 3 — Game Engine & AI Engineer** | **Rafi** | `feat/role3-engine-ai` | `src/lib/mato-calc.ts`, `src/lib/game-engine.ts`, `src/lib/store.ts`, `src/lib/ai/**`, `src/app/api/ai/**`, `tests/lib/**` *(selain `schemas.test.ts`)*, `tests/api/**` |
+| **Role 4 — Integrasi, QA & Submission** | **Khairul** | `feat/role4-qa-docs` + `main` | `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/ui/**`, `data/**`, `docs/**`, `GEMINI.md`, `README.md`, `tests/data/**`, `tests/setup/**` |
 
 ---
 

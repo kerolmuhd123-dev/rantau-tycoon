@@ -19,21 +19,21 @@
 
 ## Tahap B — Eksekusi 24 Jam (12 Des 10.00 – 13 Des 10.00 WIB)
 
-### Jam 0–2: Pondasi Bersama di `main` (Semua Role)
-- [ ] Kunci `src/lib/types.ts`, `src/lib/constants.ts`, `src/lib/schemas.ts` + test `tests/lib/schemas.test.ts` (Task 4)
-- [ ] Push ke `main`, keempat anggota buat branch masing-masing, deploy versi awal ke Vercel
+### Jam 0–2: Pondasi Bersama di `main` (Dipimpin Rafi — Semua Role)
+- [ ] **Rafi (Role 3):** Kunci `src/lib/types.ts`, `src/lib/constants.ts`, `src/lib/schemas.ts` + test `tests/lib/schemas.test.ts` (Task 4)
+- [ ] Push ke `main`, keempat anggota `git pull` & buat branch masing-masing, **Khairul** cek deploy Vercel
 
 ### Jam 2–12: Pembangunan Paralel 4 Branch
-- **Role 1 (`feat/role1-phaser-scene`):**
+- **Role 1 — Adit (`feat/role1-phaser-scene`):**
   - [ ] Task 8: `src/game/event-bus.ts`, `config.ts`, `BootScene.ts`, `LapauScene.ts`, `PhaserContainer.tsx` + `tests/game/event-bus.test.ts`
-- **Role 2 (`feat/role2-ui-hud`):**
+- **Role 2 — Rutje (`feat/role2-ui-hud`):**
   - [ ] Task 9: `TitleScreen.tsx`, `TopHud.tsx`, `MorningModal.tsx`, `DialogueModal.tsx`
   - [ ] Task 10: `EveningEventModal.tsx`, `SettlementModal.tsx`, `TamboDrawer.tsx`
-- **Role 3 (`feat/role3-engine-ai`):**
+- **Role 3 — Rafi (`feat/role3-engine-ai`):**
   - [ ] Task 5: `mato-calc.ts` + `game-engine.ts` + unit test (Review Focus #1 & #2)
   - [ ] Task 6: `store.ts` (`zustand` + `localStorage`) + unit test (Review Focus #5)
   - [ ] Task 7: `gemini.ts`, `fallbacks.ts`, 3 Route Handlers `/api/ai/*` + unit test (Review Focus #3)
-- **Role 4 (`feat/role4-qa-docs`):**
+- **Role 4 — Khairul (`feat/role4-qa-docs` + `main`):**
   - [ ] Merge rutin antar branch setiap 2–3 jam & uji `npm.cmd test` + `npm.cmd run build`
   - [ ] Mulai susun kerangka `Dokumentasi_NamaTim.pdf` (7 bab Pasal 18) & `Presentasi_NamaTim`
 
