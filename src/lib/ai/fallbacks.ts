@@ -17,7 +17,13 @@ import {
   dialogueResponseSchema,
   eventResponseSchema,
   evaluateResponseSchema,
+  reputationAssessmentSchema,
 } from '@/lib/schemas';
+import {
+  getBaselineRegularCustomerCount,
+  getBaselineReputationDemandImpactPct,
+  getReputationTrafficLevel,
+} from '@/lib/game-engine';
 import type {
   CustomerArchetype,
   DialogueOpeningCustomerInput,
@@ -34,6 +40,7 @@ import type {
   GeneratedDialogueOpening,
   KatoStyle,
   LoreId,
+  ReputationAssessment,
 } from '@/lib/types';
 
 const rp = (n: number) => `Rp ${n.toLocaleString('id-ID')}`;
@@ -196,11 +203,56 @@ export function buildSingleOpeningFallback(
   };
 }
 
+export function buildReputationAssessmentFallback(
+  req: Pick<DialogueOpeningRequest, 'reputation' | 'teamMorale' | 'crowdMultiplier'>,
+): ReputationAssessment {
+  const trafficLevel = getReputationTrafficLevel(req.reputation);
+  const regularCustomerCount = getBaselineRegularCustomerCount(req.reputation);
+  const demandImpactPct = getBaselineReputationDemandImpactPct(req.reputation);
+
+  if (trafficLevel === 'sepi') {
+    return reputationAssessmentSchema.parse({
+      trafficLevel,
+      demandImpactPct,
+      regularCustomerCount,
+      wordOfMouth:
+        req.reputation < 20
+          ? 'Kaba buruak lah taseba di pasa; banyak urang ragu singgah sahinggo lapau makin langang.'
+          : 'Mulai tadanga kaba kurang elok dari pelanggan; lapau agak langang hari ko.',
+      reason:
+        'Reputasi lapau sedang rendah (< 35), sehingga pelanggan yang datang berkurang dan permintaan turun.',
+    });
+  }
+
+  if (trafficLevel === 'ramai') {
+    return reputationAssessmentSchema.parse({
+      trafficLevel,
+      demandImpactPct,
+      regularCustomerCount,
+      wordOfMouth:
+        req.reputation >= 85
+          ? 'Namo lapau ko jadi buah bibia di pasa! Urang rantau babondong-bondong datang mancari randang.'
+          : 'Kaba elok soal raso jo budi bahaso di lapau ko lah taseba; makin rami urang singgah.',
+      reason:
+        'Reputasi lapau sangat bagus (≥ 70), menarik lebih banyak pelanggan datang dan menaikkan permintaan.',
+    });
+  }
+
+  return reputationAssessmentSchema.parse({
+    trafficLevel,
+    demandImpactPct,
+    regularCustomerCount,
+    wordOfMouth: 'Lapau bajalan wajar, pelanggan tetap masih rami sacukuiknyo makan siang di siko.',
+    reason: 'Reputasi lapau stabil; arus pelanggan yang datang berada pada tingkat normal.',
+  });
+}
+
 export function buildDialogueOpeningFallback(
   req: DialogueOpeningRequest,
 ): DialogueOpeningResponse {
   return dialogueOpeningResponseSchema.parse({
     isFallback: true,
+    reputationAssessment: buildReputationAssessmentFallback(req),
     openings: req.customers.map(buildSingleOpeningFallback),
   });
 }

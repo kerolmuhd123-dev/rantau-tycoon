@@ -19,6 +19,7 @@ import {
 } from '@/lib/schemas';
 import {
   dialogueAiSchema,
+  dialogueOpeningAiSchema,
 } from '@/lib/ai/guards';
 import {
   buildDialogueFallback,
@@ -334,8 +335,15 @@ const dialogueOpeningReq: DialogueOpeningRequest = {
 };
 
 describe('POST /api/ai/dialogue-opening', () => {
-  it('generates batch openings for multiple archetypes with live lapau context', async () => {
+  it('generates batch openings + AI reputationAssessment for multiple archetypes with live lapau context', async () => {
     mockedGemini.mockResolvedValue({
+      reputationAssessment: {
+        trafficLevel: 'normal',
+        demandImpactPct: 3,
+        regularCustomerCount: 4,
+        wordOfMouth: 'Lapau ko mulai dikenal di pasa, pelanggan tetap mulai baliak makan siang.',
+        reason: 'Reputasi stabil cenderung naik menarik pelanggan normal yang cukup sehat.',
+      },
       openings: [
         {
           customerId: 'r1-sp-1-scn-datuak-rendang',
@@ -362,11 +370,19 @@ describe('POST /api/ai/dialogue-opening', () => {
       ],
     });
 
-    const res = await post(dialogueOpeningPOST, dialogueOpeningReq);
+    const res = await post(dialogueOpeningPOST, {
+      ...dialogueOpeningReq,
+      recentDecisions: ['Melayani Datuak dengan Kato Mandaki secara santun'],
+    });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(dialogueOpeningResponseSchema.parse(body)).toEqual(body);
     expect(body.isFallback).toBe(false);
+    expect(body.reputationAssessment).toMatchObject({
+      trafficLevel: 'normal',
+      demandImpactPct: 3,
+      regularCustomerCount: 4,
+    });
     expect(body.openings).toHaveLength(2);
     expect(body.openings[0].customerId).toBe('r1-sp-1-scn-datuak-rendang');
     expect(body.openings[1].customerId).toBe('r1-sp-2-scn-mhs-dendeng');
@@ -374,13 +390,87 @@ describe('POST /api/ai/dialogue-opening', () => {
     const opts = mockedGemini.mock.calls[0][0];
     expect(opts.timeoutMs).toBe(10_000);
     expect(opts.systemPrompt).toMatch(/openingLine.*Bahasa Minangkabau/i);
+    expect(opts.systemPrompt).toContain('reputationAssessment');
     expect(opts.userPrompt).toContain('Cabai Merah');
     expect(opts.userPrompt).toContain('datuak-rendang-empat-unsur');
     expect(opts.userPrompt).toContain('Gulai Kepala Kakap');
+    expect(opts.userPrompt).toContain('Melayani Datuak dengan Kato Mandaki secara santun');
+
+    // Skema AI menilai reputationAssessment SEBELUM openings agar dialog NPC selaras dengan reputasi
+    const keys = Object.keys(dialogueOpeningAiSchema.shape);
+    expect(keys.indexOf('reputationAssessment')).toBeLessThan(keys.indexOf('openings'));
+    expect(toGeminiJsonSchema(dialogueOpeningAiSchema).type).toBe('object');
+  });
+
+  it('enforces tier clamping when AI reputationAssessment contradicts low or high reputation', async () => {
+    // Reputasi buruk (18) tetapi AI halu bilang ramai +20% dan 7 pelanggan -> wajib dipaksa sepi
+    mockedGemini.mockResolvedValueOnce({
+      reputationAssessment: {
+        trafficLevel: 'ramai',
+        demandImpactPct: 20,
+        regularCustomerCount: 7,
+        wordOfMouth: 'Rami bana lapau ko!',
+        reason: 'Pelanggan membludak.',
+      },
+      openings: [
+        {
+          customerId: 'r1-sp-1-scn-datuak-rendang',
+          openingLine: 'Salamaik siang, Nak. Baa kok langang bana lapau ko?',
+          contextHint: 'Datuak prihatin melihat lapau sepi.',
+          quickReplies: ['Santun', 'Netral', 'Kasar'],
+          topicTag: 'datuak-lapau-sepi',
+        },
+      ],
+    });
+
+    const lowRes = await post(dialogueOpeningPOST, { ...dialogueOpeningReq, reputation: 18 });
+    const lowBody = await lowRes.json();
+    expect(lowBody.isFallback).toBe(false);
+    expect(lowBody.reputationAssessment.trafficLevel).toBe('sepi');
+    expect(lowBody.reputationAssessment.regularCustomerCount).toBeLessThanOrEqual(1);
+    expect(lowBody.reputationAssessment.demandImpactPct).toBeLessThanOrEqual(-5);
+    expect(lowBody.reputationAssessment.wordOfMouth).not.toBe('Rami bana lapau ko!');
+
+    // Reputasi bagus (88) -> AI ramai dipertahankan & dikunci di tier ramai (5..7, +5..+20%)
+    mockedGemini.mockResolvedValueOnce({
+      reputationAssessment: {
+        trafficLevel: 'ramai',
+        demandImpactPct: 16,
+        regularCustomerCount: 6,
+        wordOfMouth: 'Namo lapau ko harum bana di pasa! Urang rantau babondong-bondong datang.',
+        reason: 'Reputasi sangat baik mendatangkan lonjakan pelanggan.',
+      },
+      openings: [
+        {
+          customerId: 'r1-sp-1-scn-datuak-rendang',
+          openingLine: 'Salamaik siang, Nak. Rami bana lapau ko, namo elok lah taseba!',
+          contextHint: 'Datuak memuji ramainya lapau.',
+          quickReplies: ['Santun', 'Netral', 'Kasar'],
+          topicTag: 'datuak-lapau-ramai',
+        },
+      ],
+    });
+
+    const highRes = await post(dialogueOpeningPOST, { ...dialogueOpeningReq, reputation: 88 });
+    const highBody = await highRes.json();
+    expect(highBody.isFallback).toBe(false);
+    expect(highBody.reputationAssessment).toMatchObject({
+      trafficLevel: 'ramai',
+      demandImpactPct: 16,
+      regularCustomerCount: 6,
+      wordOfMouth: 'Namo lapau ko harum bana di pasa! Urang rantau babondong-bondong datang.',
+    });
   });
 
   it('fills any missing customer from scenarios.json if Gemini omits one customerId', async () => {
     mockedGemini.mockResolvedValue({
+      reputationAssessment: {
+        trafficLevel: 'normal',
+        demandImpactPct: 0,
+        regularCustomerCount: 3,
+        wordOfMouth: 'Lapau bajalan wajar hari ko.',
+        reason: 'Reputasi sedang.',
+      },
       openings: [
         {
           customerId: 'r1-sp-1-scn-datuak-rendang',
@@ -401,13 +491,16 @@ describe('POST /api/ai/dialogue-opening', () => {
     expect(body.openings[1].quickReplies).toHaveLength(3);
   });
 
-  it.each(failures)('falls back to curated scenarios.json on %s', async (_label, error) => {
+  it.each(failures)('falls back to curated scenarios.json and deterministic reputationAssessment on %s', async (_label, error) => {
     mockedGemini.mockRejectedValue(error);
-    const res = await post(dialogueOpeningPOST, dialogueOpeningReq);
+    const res = await post(dialogueOpeningPOST, { ...dialogueOpeningReq, reputation: 22 });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(dialogueOpeningResponseSchema.parse(body)).toEqual(body);
     expect(body.isFallback).toBe(true);
+    expect(body.reputationAssessment.trafficLevel).toBe('sepi');
+    expect(body.reputationAssessment.regularCustomerCount).toBeLessThanOrEqual(1);
+    expect(body.reputationAssessment.demandImpactPct).toBeLessThanOrEqual(-5);
     expect(body.openings).toHaveLength(2);
     expect(body.openings[0].topicTag).toBe('scn-datuak-rendang');
     expect(body.openings[1].topicTag).toBe('scn-mhs-dendeng');

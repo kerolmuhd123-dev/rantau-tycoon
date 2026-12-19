@@ -20,6 +20,9 @@ import {
   MORALE_HIGH_THRESHOLD,
   MORALE_LOW_DEMAND_PENALTY,
   MORALE_LOW_THRESHOLD,
+  REPUTATION_HIGH_THRESHOLD,
+  REPUTATION_LOW_THRESHOLD,
+  REPUTATION_TRAFFIC_BOUNDS,
   STARTING_CASH,
   STARTING_MORALE,
   STARTING_REPUTATION,
@@ -38,6 +41,7 @@ import type {
   IngredientId,
   IngredientPriceMap,
   LoreId,
+  ReputationTrafficLevel,
   RoundSummary,
 } from './types';
 
@@ -213,6 +217,40 @@ export function getReputationDemandModifier(reputation: number): number {
   return 0.5 + clampStat(reputation) / 100;
 }
 
+/** Klasifikasi arus tamu berdasarkan reputasi lapau: `< 35` sepi, `35..69` normal, `>= 70` ramai. */
+export function getReputationTrafficLevel(reputation: number): ReputationTrafficLevel {
+  const rep = clampStat(reputation);
+  if (rep < REPUTATION_LOW_THRESHOLD) return 'sepi';
+  if (rep >= REPUTATION_HIGH_THRESHOLD) return 'ramai';
+  return 'normal';
+}
+
+/** Jumlah pelanggan biasa baseline per babak (0..7) yang naik monoton mengikuti reputasi. */
+export function getBaselineRegularCustomerCount(reputation: number): number {
+  const rep = clampStat(reputation);
+  if (rep < 20) return 0;
+  if (rep < REPUTATION_LOW_THRESHOLD) return 1;
+  if (rep < 45) return 2;
+  if (rep < 60) return 3;
+  if (rep < REPUTATION_HIGH_THRESHOLD) return 4;
+  if (rep < 82) return 5;
+  if (rep < 92) return 6;
+  return 7;
+}
+
+/** Persentase dampak reputasi baseline (-20..20%) saat fallback deterministik. */
+export function getBaselineReputationDemandImpactPct(reputation: number): number {
+  const rep = clampStat(reputation);
+  if (rep < 20) return -20;
+  if (rep < REPUTATION_LOW_THRESHOLD) return -12;
+  if (rep < 45) return -4;
+  if (rep < 60) return 0;
+  if (rep < REPUTATION_HIGH_THRESHOLD) return 4;
+  if (rep < 82) return 10;
+  if (rep < 92) return 15;
+  return 20;
+}
+
 /** Pola mingguan deterministik: 5 hari kerja ×0.94, 2 hari akhir pekan ×1.15 (rata-rata ≈ 1). */
 export function getDayOfWeekModifier(dayIndex: number): number {
   return dayIndex % 7 >= 5 ? 1.15 : 0.94;
@@ -227,12 +265,20 @@ export function calculateDailyDemand(
     dayIndex: number;
     /** [Eksperimen Toko] 1 + total bonus permintaan perabot. */
     demandMultiplier?: number;
+    /** Penyesuaian permintaan dari penilaian reputasi AI babak ini (-20..20%). */
+    aiDemandImpactPct?: number;
   },
 ): number {
+  const clampedAiImpact = clampNumber(
+    ctx.aiDemandImpactPct ?? 0,
+    REPUTATION_TRAFFIC_BOUNDS.demandImpactPct,
+  );
+  const aiDemandMultiplier = 1 + clampedAiImpact / 100;
   const demand =
     DISHES[dishId].baseDemandPerDay *
     (ctx.demandMultiplier ?? 1) *
     getReputationDemandModifier(ctx.reputation) *
+    aiDemandMultiplier *
     ctx.crowdMultiplier *
     getMoraleDemandModifier(ctx.teamMorale) *
     getDayOfWeekModifier(ctx.dayIndex);
@@ -249,6 +295,8 @@ export interface SimulateRoundInput {
   startingCash: number;
   /** [Eksperimen Toko] Efek perabot; default tanpa perabot. */
   upgradeEffects?: UpgradeEffects;
+  /** Dampak permintaan dari penilaian reputasi AI babak ini (-20..20%, di-clamp ketat). */
+  aiDemandImpactPct?: number;
 }
 
 /**
@@ -257,7 +305,16 @@ export interface SimulateRoundInput {
  * sesuai permintaan → bayar operasional tetap. Sisa porsi = food waste.
  */
 export function simulateRollingRound(input: SimulateRoundInput): RoundSummary {
-  const { portions, prices, daysInRound, reputation, teamMorale, crowdMultiplier, startingCash } = input;
+  const {
+    portions,
+    prices,
+    daysInRound,
+    reputation,
+    teamMorale,
+    crowdMultiplier,
+    startingCash,
+    aiDemandImpactPct = 0,
+  } = input;
   const { demandMultiplier, wasteReductionPct } = input.upgradeEffects ?? NO_UPGRADE_EFFECTS;
   const hpp = createEmptyDishRecord();
   for (const id of DISH_IDS) hpp[id] = calculateDishHpp(id, prices).hpp;
@@ -285,6 +342,7 @@ export function simulateRollingRound(input: SimulateRoundInput): RoundSummary {
         crowdMultiplier,
         dayIndex,
         demandMultiplier,
+        aiDemandImpactPct,
       });
       const sold = Math.min(cooked, demand);
       const leftover = cooked - sold;

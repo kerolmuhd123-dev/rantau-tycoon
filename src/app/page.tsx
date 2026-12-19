@@ -6,9 +6,13 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Loader2,
   MessageSquareHeart,
   Paintbrush,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
+  Users,
   UtensilsCrossed,
 } from 'lucide-react';
 import scenariosData from '../../data/scenarios.json';
@@ -41,9 +45,11 @@ import {
   calculateDishHpp,
   findHighestPriceIngredient,
   findHighestWasteDish,
+  getBaselineReputationDemandImpactPct,
   getDaysInRound,
   validateDailyPlan,
 } from '@/lib/game-engine';
+import { buildReputationAssessmentFallback } from '@/lib/ai/fallbacks';
 import { calculateMatoSettlement } from '@/lib/mato-calc';
 import { dialogueOpeningResponseSchema } from '@/lib/schemas';
 import { ANIMATION_TIME_SCALE, useSettingsStore } from '@/lib/settings';
@@ -72,6 +78,7 @@ import type {
   GeneratedDialogueOpening,
   IngredientPriceMap,
   LoreId,
+  ReputationAssessment,
   UpgradeId,
   UpgradeVisualLevel,
 } from '@/lib/types';
@@ -135,16 +142,13 @@ function pickScenarioForArchetype(
   return byArch[0] ?? SCENARIOS[0];
 }
 
-function buildNoonCustomerWave(params: {
+function buildSpecialCustomers(params: {
   mode: GameMode;
   round: number;
-  dailyPlan: Record<DishId, number>;
   unlockedLoreIds: readonly LoreId[];
   usedScenarioIds: ReadonlySet<string>;
 }): ServiceCustomer[] {
-  const { mode, round, dailyPlan, unlockedLoreIds, usedScenarioIds } = params;
-  const cookedDishes = DISH_IDS.filter((id) => (dailyPlan[id] ?? 0) > 0);
-  const dishPool = cookedDishes.length > 0 ? cookedDishes : [...DISH_IDS];
+  const { mode, round, unlockedLoreIds, usedScenarioIds } = params;
 
   // Mode Demo (3 babak): 2 pelanggan spesial/babak -> menjamin 4/4 Kato Nan Ampek tampil.
   // Mode Penuh (10 babak): 2 di babak ganjil, 1 di babak genap (total 15 dialog untuk 12 kartu Tambo).
@@ -153,7 +157,7 @@ function buildNoonCustomerWave(params: {
   const targetArchetypes = pair.slice(0, specialCount);
 
   const pickedInWave = new Set<string>();
-  const specials: ServiceCustomer[] = targetArchetypes.map((archetype, idx) => {
+  return targetArchetypes.map((archetype, idx) => {
     const scenario = pickScenarioForArchetype(
       archetype,
       usedScenarioIds,
@@ -169,8 +173,20 @@ function buildNoonCustomerWave(params: {
       isSpecial: true,
     };
   });
+}
 
-  const regulars: ServiceCustomer[] = Array.from({ length: 3 }, (_, idx) => {
+function assembleNoonCustomerWave(params: {
+  round: number;
+  dailyPlan: Record<DishId, number>;
+  specials: readonly ServiceCustomer[];
+  regularCount: number;
+}): ServiceCustomer[] {
+  const { round, dailyPlan, specials, regularCount } = params;
+  const cookedDishes = DISH_IDS.filter((id) => (dailyPlan[id] ?? 0) > 0);
+  const dishPool = cookedDishes.length > 0 ? cookedDishes : [...DISH_IDS];
+  const safeRegularCount = Math.max(0, Math.min(7, Math.round(regularCount)));
+
+  const regulars: ServiceCustomer[] = Array.from({ length: safeRegularCount }, (_, idx) => {
     const archetype = CUSTOMER_ARCHETYPES[(round + idx) % CUSTOMER_ARCHETYPES.length];
     const dishId = dishPool[(round + idx) % dishPool.length];
     return {
@@ -184,9 +200,13 @@ function buildNoonCustomerWave(params: {
 
   // Tempatkan pelanggan spesial di 3 kursi pertama agar tanda (!) segera tampak tanpa menunggu antrean.
   if (specials.length === 2) {
-    return [specials[0], regulars[0], specials[1], regulars[1], regulars[2]];
+    if (regulars.length === 0) return [specials[0], specials[1]];
+    return [specials[0], regulars[0], specials[1], ...regulars.slice(1)];
   }
-  return [specials[0], regulars[0], regulars[1], regulars[2]];
+  if (specials.length === 1) {
+    return [specials[0], ...regulars];
+  }
+  return regulars;
 }
 
 function estimateValuePerMatoFromNetProfit(netProfit: number | null): number | null {
@@ -262,6 +282,10 @@ export default function HomePage() {
   const [prefetchedOpenings, setPrefetchedOpenings] = useState<
     Record<string, { opening: GeneratedDialogueOpening; isFallback: boolean }>
   >({});
+  const [reputationAssessment, setReputationAssessment] = useState<{
+    assessment: ReputationAssessment;
+    isFallback: boolean;
+  } | null>(null);
   const [openingsLoading, setOpeningsLoading] = useState(false);
   const [renoSheetItem, setRenoSheetItem] = useState<UpgradeId | null>(null);
   const [renoFocus, setRenoFocus] = useState<UpgradeId | null>(null);
@@ -278,19 +302,50 @@ export default function HomePage() {
     openingAbortRef.current?.abort();
     openingAbortRef.current = null;
     setPrefetchedOpenings({});
+    setReputationAssessment(null);
     setOpeningsLoading(false);
   }, []);
 
   /**
-   * Prefetch batch: 1 panggilan POST /api/ai/dialogue-opening untuk semua
-   * pelanggan spesial di babak ini, sambil sprite pelanggan berjalan masuk di Phaser.
+   * 1 panggilan POST /api/ai/dialogue-opening di awal Fase Siang:
+   * - AI menilai reputasi lapau babak ini -> menentukan buah bibir pasar, jumlah pelanggan biasa
+   *   di kanvas Phaser (`0..7`), serta dampak permintaan (`-20..+20%`).
+   * - Sekaligus membuat dialog pembuka dinamis untuk semua pelanggan spesial babak ini.
+   * - Gagal jaringan / fallback -> memakai penilaian reputasi deterministik sehingga antrean tetap jalan.
    */
-  const prefetchNoonOpenings = useCallback(
-    (wave: ServiceCustomer[], state: GameState) => {
+  const launchNoonWaveWithAssessment = useCallback(
+    (state: GameState, portions: Record<DishId, number>) => {
       openingAbortRef.current?.abort();
-      const specials = wave.filter((c) => c.isSpecial);
+
+      const specials = buildSpecialCustomers({
+        mode: state.mode,
+        round: state.round,
+        unlockedLoreIds: state.unlockedLoreIds,
+        usedScenarioIds: usedScenarioIdsRef.current,
+      });
+      for (const customer of specials) {
+        if (customer.scenarioId) {
+          usedScenarioIdsRef.current.add(customer.scenarioId);
+        }
+      }
+
+      const fallbackAssessment = buildReputationAssessmentFallback({
+        reputation: state.reputation,
+        teamMorale: state.teamMorale,
+        crowdMultiplier: state.crowdMultiplier,
+      });
+
       if (specials.length === 0) {
         setPrefetchedOpenings({});
+        setReputationAssessment({ assessment: fallbackAssessment, isFallback: true });
+        setServiceWave(
+          assembleNoonCustomerWave({
+            round: state.round,
+            dailyPlan: portions,
+            specials,
+            regularCount: fallbackAssessment.regularCustomerCount,
+          }),
+        );
         setOpeningsLoading(false);
         return;
       }
@@ -298,6 +353,8 @@ export default function HomePage() {
       const controller = new AbortController();
       openingAbortRef.current = controller;
       setPrefetchedOpenings({});
+      setReputationAssessment(null);
+      setServiceWave([]);
       setOpeningsLoading(true);
 
       const latestSummary =
@@ -316,6 +373,7 @@ export default function HomePage() {
         highestWasteDish: findHighestWasteDish(latestSummary),
         unlockedLoreIds: state.unlockedLoreIds,
         pastOpeningTopics: pastOpeningTopicsRef.current.slice(-12),
+        recentDecisions: state.decisionLog.slice(-6).map((entry) => entry.summary),
         customers: specials.map((c) => {
           const fallback = SCENARIO_BY_ID.get(c.scenarioId) ?? SCENARIOS[0];
           return {
@@ -329,6 +387,19 @@ export default function HomePage() {
         }),
       };
 
+      const applyFallbackWave = () => {
+        if (controller.signal.aborted) return;
+        setReputationAssessment({ assessment: fallbackAssessment, isFallback: true });
+        setServiceWave(
+          assembleNoonCustomerWave({
+            round: state.round,
+            dailyPlan: portions,
+            specials,
+            regularCount: fallbackAssessment.regularCustomerCount,
+          }),
+        );
+      };
+
       void (async () => {
         try {
           const response = await fetch('/api/ai/dialogue-opening', {
@@ -337,10 +408,16 @@ export default function HomePage() {
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
-          if (!response.ok || controller.signal.aborted) return;
+          if (!response.ok || controller.signal.aborted) {
+            applyFallbackWave();
+            return;
+          }
           const raw: unknown = await response.json();
           const parsed = dialogueOpeningResponseSchema.safeParse(raw);
-          if (!parsed.success || controller.signal.aborted) return;
+          if (!parsed.success || controller.signal.aborted) {
+            applyFallbackWave();
+            return;
+          }
 
           const nextMap: Record<
             string,
@@ -358,8 +435,21 @@ export default function HomePage() {
           }
           pastOpeningTopicsRef.current = nextTopics.slice(-20);
           setPrefetchedOpenings(nextMap);
+          setReputationAssessment({
+            assessment: parsed.data.reputationAssessment,
+            isFallback: parsed.data.isFallback,
+          });
+          setServiceWave(
+            assembleNoonCustomerWave({
+              round: state.round,
+              dailyPlan: portions,
+              specials,
+              regularCount: parsed.data.reputationAssessment.regularCustomerCount,
+            }),
+          );
         } catch {
-          // Abort / gangguan jaringan → DialogueModal otomatis pakai fallback data/scenarios.json.
+          // Abort / gangguan jaringan -> fallback deterministik agar pelanggan tetap masuk.
+          applyFallbackWave();
         } finally {
           if (!controller.signal.aborted) {
             setOpeningsLoading(false);
@@ -638,25 +728,12 @@ export default function HomePage() {
       beginIntro();
     }
     if (s.phase === 'noon') {
-      const wave = buildNoonCustomerWave({
-        mode: s.mode,
-        round: s.round,
-        dailyPlan: s.dailyPlan,
-        unlockedLoreIds: s.unlockedLoreIds,
-        usedScenarioIds: usedScenarioIdsRef.current,
-      });
-      for (const customer of wave) {
-        if (customer.isSpecial && customer.scenarioId) {
-          usedScenarioIdsRef.current.add(customer.scenarioId);
-        }
-      }
-      setServiceWave(wave);
-      prefetchNoonOpenings(wave, s);
+      launchNoonWaveWithAssessment(s, s.dailyPlan);
     } else {
       setServiceWave([]);
     }
     setScreen('game');
-  }, [clearPrefetchedOpenings, prefetchNoonOpenings, screen, beginIntro]);
+  }, [clearPrefetchedOpenings, launchNoonWaveWithAssessment, screen, beginIntro]);
 
   const handleReturnTitle = useCallback(() => {
     dispatchedWaveKeyRef.current = null;
@@ -676,27 +753,13 @@ export default function HomePage() {
       if (!result.ok) return;
 
       const s = useGameStore.getState();
-      const wave = buildNoonCustomerWave({
-        mode: s.mode,
-        round: s.round,
-        dailyPlan: portions,
-        unlockedLoreIds: s.unlockedLoreIds,
-        usedScenarioIds: usedScenarioIdsRef.current,
-      });
-      for (const customer of wave) {
-        if (customer.isSpecial && customer.scenarioId) {
-          usedScenarioIdsRef.current.add(customer.scenarioId);
-        }
-      }
-
       dispatchedWaveKeyRef.current = null;
       setServiceCompleted(false);
       setActiveCustomer(null);
       setCompletedCustomerIds([]);
-      setServiceWave(wave);
-      prefetchNoonOpenings(wave, s);
+      launchNoonWaveWithAssessment(s, portions);
     },
-    [prefetchNoonOpenings, submitMorningPlan],
+    [launchNoonWaveWithAssessment, submitMorningPlan],
   );
 
   const handleDialogueComplete = useCallback(
@@ -727,8 +790,11 @@ export default function HomePage() {
 
   const handleFinishNoon = useCallback(() => {
     setActiveCustomer(null);
-    finishNoonPhase();
-  }, [finishNoonPhase]);
+    const impactPct =
+      reputationAssessment?.assessment.demandImpactPct ??
+      getBaselineReputationDemandImpactPct(useGameStore.getState().reputation);
+    finishNoonPhase(impactPct);
+  }, [finishNoonPhase, reputationAssessment]);
 
   const handleEveningConfirm = useCallback(
     (choice: EventChoice) => {
@@ -889,44 +955,97 @@ export default function HomePage() {
               </div>
             </div>
           ) : phase === 'noon' ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                {serviceCompleted ? (
-                  <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
-                    <CheckCircle2 className="size-3.5" />
-                    Layanan Siang Selesai
-                  </Badge>
-                ) : (
-                  <Badge className="bg-[#FDF8EC] text-[#7A5915] ring-1 ring-[#C89B3C]/60 hover:bg-[#FDF8EC]">
-                    <MessageSquareHeart className="size-3.5 text-[#8B1E1E]" />
-                    Dialog Spesial: {completedCustomerIds.length}/{specialCustomers.length}
-                  </Badge>
-                )}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  {serviceCompleted ? (
+                    <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
+                      <CheckCircle2 className="size-3.5" />
+                      Layanan Siang Selesai
+                    </Badge>
+                  ) : openingsLoading && serviceWave.length === 0 ? (
+                    <Badge className="bg-[#FDF8EC] text-[#7A5915] ring-1 ring-[#C89B3C]/60 hover:bg-[#FDF8EC]">
+                      <Loader2 className="size-3.5 animate-spin text-[#8B1E1E]" />
+                      AI menilai reputasi &amp; arus pelanggan…
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-[#FDF8EC] text-[#7A5915] ring-1 ring-[#C89B3C]/60 hover:bg-[#FDF8EC]">
+                      <MessageSquareHeart className="size-3.5 text-[#8B1E1E]" />
+                      Dialog Spesial: {completedCustomerIds.length}/{specialCustomers.length}
+                    </Badge>
+                  )}
 
-                <Badge
-                  variant="outline"
-                  className="border-[#E7E0D6] bg-[#FAF8F5] text-[#57534E] tabular-nums"
+                  <Badge
+                    variant="outline"
+                    className="border-[#E7E0D6] bg-[#FAF8F5] text-[#57534E] tabular-nums"
+                  >
+                    <UtensilsCrossed className="size-3 text-[#C89B3C]" />
+                    {totalDailyPortions} porsi/hari · {daysInRound} hari
+                  </Badge>
+
+                  <span className="text-[#57534E]">
+                    {serviceCompleted
+                      ? 'Seluruh pelanggan telah dilayani. Lanjutkan ke Fase Sore.'
+                      : 'Klik tanda (!) emas pada pelanggan di Lapau untuk dialog Kato Nan Ampek.'}
+                  </span>
+                </div>
+
+                <Button
+                  type="button"
+                  disabled={!serviceCompleted}
+                  onClick={handleFinishNoon}
+                  className="h-9 rounded-xl bg-[#8B1E1E] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#731818] disabled:bg-[#E7E0D6] disabled:text-[#57534E] sm:text-sm"
                 >
-                  <UtensilsCrossed className="size-3 text-[#C89B3C]" />
-                  {totalDailyPortions} porsi/hari · {daysInRound} hari
-                </Badge>
-
-                <span className="text-[#57534E]">
-                  {serviceCompleted
-                    ? 'Seluruh pelanggan telah dilayani. Lanjutkan ke Fase Sore.'
-                    : 'Klik tanda (!) emas pada pelanggan di Lapau untuk dialog Kato Nan Ampek.'}
-                </span>
+                  {serviceCompleted ? 'Lanjut ke Fase Sore' : 'Melayani Pelanggan…'}
+                  <ArrowRight className="size-4 text-[#F7DC98]" />
+                </Button>
               </div>
 
-              <Button
-                type="button"
-                disabled={!serviceCompleted}
-                onClick={handleFinishNoon}
-                className="h-9 rounded-xl bg-[#8B1E1E] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#731818] disabled:bg-[#E7E0D6] disabled:text-[#57534E] sm:text-sm"
-              >
-                {serviceCompleted ? 'Lanjut ke Fase Sore' : 'Melayani Pelanggan…'}
-                <ArrowRight className="size-4 text-[#F7DC98]" />
-              </Button>
+              {reputationAssessment && (
+                <div
+                  data-testid="reputation-traffic-banner"
+                  className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-1.5 text-xs ${
+                    reputationAssessment.assessment.trafficLevel === 'sepi'
+                      ? 'border-red-200 bg-red-50/80 text-[#991B1B]'
+                      : reputationAssessment.assessment.trafficLevel === 'ramai'
+                        ? 'border-emerald-200 bg-emerald-50/80 text-emerald-900'
+                        : 'border-[#E8D49E] bg-[#FDF8EC]/80 text-[#7A5915]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1 font-bold">
+                    {reputationAssessment.assessment.trafficLevel === 'sepi' ? (
+                      <TrendingDown className="size-3.5 shrink-0 text-[#B91C1C]" aria-hidden />
+                    ) : reputationAssessment.assessment.trafficLevel === 'ramai' ? (
+                      <TrendingUp className="size-3.5 shrink-0 text-emerald-700" aria-hidden />
+                    ) : (
+                      <Users className="size-3.5 shrink-0 text-[#8B1E1E]" aria-hidden />
+                    )}
+                    Buah Bibir:{' '}
+                    {reputationAssessment.assessment.trafficLevel === 'sepi'
+                      ? 'Sepi'
+                      : reputationAssessment.assessment.trafficLevel === 'ramai'
+                        ? 'Ramai'
+                        : 'Normal'}
+                  </span>
+                  <span className="font-semibold tabular-nums">
+                    {reputationAssessment.assessment.regularCustomerCount} tamu biasa · Permintaan{' '}
+                    {reputationAssessment.assessment.demandImpactPct > 0
+                      ? `+${reputationAssessment.assessment.demandImpactPct}%`
+                      : `${reputationAssessment.assessment.demandImpactPct}%`}
+                  </span>
+                  <span className="italic opacity-90">
+                    “{reputationAssessment.assessment.wordOfMouth}”
+                  </span>
+                  {reputationAssessment.isFallback && (
+                    <Badge
+                      variant="outline"
+                      className="ml-auto border-[#C89B3C]/60 bg-white/80 text-[10px] text-[#7A5915]"
+                    >
+                      Mode Cadangan
+                    </Badge>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
@@ -968,6 +1087,7 @@ export default function HomePage() {
         marketPrices={marketPrices}
         previousPrices={previousPrices}
         crowdMultiplier={crowdMultiplier}
+        reputation={reputation}
         initialPortions={round === 1 ? undefined : dailyPlan}
         calculateDishHpp={calculateDishHpp}
         validateDailyPlan={validatePlanWithUpgrades}

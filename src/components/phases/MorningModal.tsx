@@ -18,8 +18,12 @@ import {
   INGREDIENTS,
   INGREDIENT_IDS,
   MAX_PORTIONS_PER_DISH,
+  REPUTATION_HIGH_THRESHOLD,
+  REPUTATION_LOW_THRESHOLD,
+  STARTING_REPUTATION,
   TOTAL_DAYS,
 } from '@/lib/constants';
+import { getReputationDemandModifier } from '@/lib/game-engine';
 import type {
   DishId,
   GameMode,
@@ -66,6 +70,8 @@ export interface MorningModalProps {
   marketPrices: IngredientPriceMap;
   previousPrices?: IngredientPriceMap;
   crowdMultiplier: number;
+  /** Reputasi lapau saat ini (0..100) untuk info dampak keramaian & saran porsi. */
+  reputation?: number;
   initialPortions?: Record<DishId, number>;
   /** Opsional: injeksi `calculateDishHpp` dari `@/lib/game-engine`. */
   calculateDishHpp?: (dishId: DishId, prices: IngredientPriceMap) => DishHppResult;
@@ -133,11 +139,16 @@ function defaultValidateDailyPlan(
   return { valid: true, dailyIngredientCost };
 }
 
-function buildRecommendedPortions(crowdMultiplier: number): Record<DishId, number> {
+function buildRecommendedPortions(
+  crowdMultiplier: number,
+  reputation: number = STARTING_REPUTATION,
+  portionCap: number = MAX_PORTIONS_PER_DISH,
+): Record<DishId, number> {
+  const repMod = getReputationDemandModifier(reputation);
   const result = {} as Record<DishId, number>;
   for (const dishId of DISH_IDS) {
-    const est = Math.round(DISHES[dishId].baseDemandPerDay * crowdMultiplier);
-    result[dishId] = Math.max(0, Math.min(MAX_PORTIONS_PER_DISH, est));
+    const est = Math.round(DISHES[dishId].baseDemandPerDay * crowdMultiplier * repMod);
+    result[dishId] = Math.max(0, Math.min(portionCap, est));
   }
   return result;
 }
@@ -145,6 +156,7 @@ function buildRecommendedPortions(crowdMultiplier: number): Record<DishId, numbe
 function resolveInitialPortions(
   initialPortions: Record<DishId, number> | undefined,
   crowdMultiplier: number,
+  reputation: number = STARTING_REPUTATION,
   portionCap: number = MAX_PORTIONS_PER_DISH,
 ): Record<DishId, number> {
   if (initialPortions) {
@@ -160,7 +172,7 @@ function resolveInitialPortions(
       return cloned;
     }
   }
-  return buildRecommendedPortions(crowdMultiplier);
+  return buildRecommendedPortions(crowdMultiplier, reputation, portionCap);
 }
 
 type MorningModalBodyProps = Omit<MorningModalProps, 'open'>;
@@ -174,6 +186,7 @@ function MorningModalBody({
   marketPrices,
   previousPrices,
   crowdMultiplier,
+  reputation = STARTING_REPUTATION,
   initialPortions,
   calculateDishHpp = defaultCalculateDishHpp,
   validateDailyPlan = defaultValidateDailyPlan,
@@ -181,7 +194,7 @@ function MorningModalBody({
   maxPortionsPerDish = MAX_PORTIONS_PER_DISH,
 }: MorningModalBodyProps) {
   const [portions, setPortions] = useState<Record<DishId, number>>(() =>
-    resolveInitialPortions(initialPortions, crowdMultiplier, maxPortionsPerDish),
+    resolveInitialPortions(initialPortions, crowdMultiplier, reputation, maxPortionsPerDish),
   );
 
   const dishMetrics = useMemo(() => {
@@ -242,7 +255,9 @@ function MorningModalBody({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setPortions(buildRecommendedPortions(crowdMultiplier))}
+            onClick={() =>
+              setPortions(buildRecommendedPortions(crowdMultiplier, reputation, maxPortionsPerDish))
+            }
             className="rounded-full border-[#C89B3C]/60 bg-[#FDF8EC] text-[#7A5915] hover:bg-[#F5DFA6]/50"
           >
             <Sparkles className="size-3.5" />
@@ -282,6 +297,32 @@ function MorningModalBody({
         </section>
 
         <CrowdForecast multiplier={crowdMultiplier} />
+
+        {reputation < REPUTATION_LOW_THRESHOLD && (
+          <div
+            data-testid="morning-reputation-hint"
+            className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#991B1B]"
+          >
+            <AlertTriangle className="size-4 shrink-0 text-[#B91C1C]" aria-hidden />
+            <span>
+              <strong className="font-bold tabular-nums">Reputasi rendah ({Math.round(reputation)}/100):</strong>{' '}
+              AI akan memangkas arus pelanggan babak ini. Pertimbangkan kurangi porsi agar sisa lauk tidak menumpuk.
+            </span>
+          </div>
+        )}
+
+        {reputation >= REPUTATION_HIGH_THRESHOLD && (
+          <div
+            data-testid="morning-reputation-hint"
+            className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+          >
+            <Sparkles className="size-4 shrink-0 text-emerald-700" aria-hidden />
+            <span>
+              <strong className="font-bold tabular-nums">Reputasi harum ({Math.round(reputation)}/100):</strong>{' '}
+              Buah bibir pasar sedang bagus — pelanggan akan datang lebih ramai babak ini!
+            </span>
+          </div>
+        )}
 
         {/* Kartu lauk */}
         <section aria-label="Takar porsi 5 lauk andalan" className="space-y-2">

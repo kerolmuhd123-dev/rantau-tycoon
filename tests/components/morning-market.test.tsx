@@ -188,4 +188,17 @@ describe('MorningModal — Pasar Pagi', () => {
     const submitted = (props.onSubmit as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<DishId, number>;
     expect(submitted.rendang).toBeGreaterThan(5);
   });
+
+  it('shows low/high reputation traffic hints when reputation crosses thresholds', () => {
+    renderModal({ reputation: 25 });
+    expect(screen.getByTestId('morning-reputation-hint').textContent).toMatch(/Reputasi rendah/i);
+    cleanup();
+
+    renderModal({ reputation: 82 });
+    expect(screen.getByTestId('morning-reputation-hint').textContent).toMatch(/Reputasi harum/i);
+    cleanup();
+
+    renderModal({ reputation: 50 });
+    expect(screen.queryByTestId('morning-reputation-hint')).toBeNull();
+  });
 });

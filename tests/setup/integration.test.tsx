@@ -149,8 +149,33 @@ function installMockFetch(options: { upsetDialogue?: boolean } = {}) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.includes('/api/ai/dialogue-opening')) {
       const reqBody = JSON.parse(String(init?.body ?? '{}')) as DialogueOpeningRequest;
+      const reputationAssessment: DialogueOpeningResponse['reputationAssessment'] =
+        reqBody.reputation < 35
+          ? {
+              trafficLevel: 'sepi',
+              demandImpactPct: -18,
+              regularCustomerCount: 1,
+              wordOfMouth: 'Kaba buruak taseba di pasa, lapau makin langang hari ko.',
+              reason: 'Reputasi buruk membuat banyak pelanggan enggan singgah.',
+            }
+          : reqBody.reputation >= 70
+            ? {
+                trafficLevel: 'ramai',
+                demandImpactPct: 18,
+                regularCustomerCount: 6,
+                wordOfMouth: 'Namo lapau ko harum bana! Urang rantau babondong-bondong datang.',
+                reason: 'Reputasi tinggi menarik banyak pelanggan datang ke lapau.',
+              }
+            : {
+                trafficLevel: 'normal',
+                demandImpactPct: 0,
+                regularCustomerCount: 3,
+                wordOfMouth: 'Lapau bajalan wajar, pelanggan tetap masih singgah makan siang.',
+                reason: 'Reputasi stabil menjaga arus pelanggan tetap normal.',
+              };
       const resp: DialogueOpeningResponse = {
         isFallback: false,
+        reputationAssessment,
         openings: reqBody.customers.map((c, idx) => ({
           customerId: c.customerId,
           openingLine: `[AI Dinamis Babak ${reqBody.round}] Halo dari ${c.archetype} soal ${c.dishId} saat ${reqBody.highestPriceIngredient} mahal #${idx + 1}`,
@@ -588,5 +613,73 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
     expect(shortIntro.getAttribute('data-variant')).toBe('singkat');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: /Intro Pulang ka Lapau/i })).toBeNull();
+  });
+
+  it('scales Phaser customer wave and Buah Bibir UI from AI reputationAssessment (sepi on low rep vs ramai on high rep)', async () => {
+    installMockFetch();
+    const serviceWaves: ServiceCustomer[][] = [];
+    const offStart = gameEventBus.on('service:start', ({ customers }) => {
+      serviceWaves.push(customers);
+    });
+
+    // 1. Skenario reputasi buruk (20) -> sepi (1 pelanggan biasa)
+    render(<HomePage />);
+    fireEvent.click(screen.getByRole('button', { name: /^Main$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
+    await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
+    act(() => {
+      useGameStore.setState({ reputation: 20, crowdMultiplier: 1 });
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Buka Lapau!/i }));
+
+    await waitFor(() => {
+      expect(serviceWaves.length).toBe(1);
+    });
+    const lowRegulars = serviceWaves[0].filter((c) => !c.isSpecial);
+    expect(lowRegulars).toHaveLength(1);
+    expect(screen.getByTestId('reputation-traffic-banner').textContent).toMatch(/Sepi/i);
+    expect(screen.getByTestId('reputation-traffic-banner').textContent).toContain('-18%');
+
+    act(() => {
+      gameEventBus.emit('service:complete', {});
+    });
+    const lowProceed = await screen.findByRole('button', { name: /Lanjut ke Fase Sore/i });
+    fireEvent.click(lowProceed);
+    await screen.findByText(/Ajo Rian Memohon Panjar Kuliah Adik/i);
+    const lowSales = useGameStore.getState().roundHistory[0].totalSalesRevenue;
+
+    cleanup();
+    serviceWaves.length = 0;
+    useGameStore.getState().resetGame();
+    gameEventBus.clearLastPayloads();
+
+    // 2. Skenario reputasi bagus (85) -> ramai (6 pelanggan biasa) & omzet jauh lebih tinggi
+    render(<HomePage />);
+    fireEvent.click(screen.getByRole('button', { name: /^Main$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
+    await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
+    act(() => {
+      useGameStore.setState({ reputation: 85, crowdMultiplier: 1 });
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Buka Lapau!/i }));
+
+    await waitFor(() => {
+      expect(serviceWaves.length).toBe(1);
+    });
+    const highRegulars = serviceWaves[0].filter((c) => !c.isSpecial);
+    expect(highRegulars).toHaveLength(6);
+    expect(screen.getByTestId('reputation-traffic-banner').textContent).toMatch(/Ramai/i);
+    expect(screen.getByTestId('reputation-traffic-banner').textContent).toContain('+18%');
+
+    act(() => {
+      gameEventBus.emit('service:complete', {});
+    });
+    const highProceed = await screen.findByRole('button', { name: /Lanjut ke Fase Sore/i });
+    fireEvent.click(highProceed);
+    await screen.findByText(/Ajo Rian Memohon Panjar Kuliah Adik/i);
+    const highSales = useGameStore.getState().roundHistory[0].totalSalesRevenue;
+
+    expect(highSales).toBeGreaterThan(lowSales);
+    offStart();
   });
 });

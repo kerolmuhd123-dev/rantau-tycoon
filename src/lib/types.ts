@@ -35,6 +35,7 @@ export type LoreId =
 export type KatoGrade = 'tepat' | 'kurang_tepat' | 'keliru';
 export type EventCategory = 'pasar' | 'karyawan' | 'budaya' | 'pelanggan';
 export type GameOverReason = 'cash' | 'reputation' | 'morale';
+export type ReputationTrafficLevel = 'sepi' | 'normal' | 'ramai';
 
 // ---------------------------------------------------------------------------
 // 2. Data Master (Bahan, Lauk, Mode)
@@ -217,7 +218,21 @@ export interface DialogueOpeningRequest {
   highestWasteDish: DishId | null;
   unlockedLoreIds: LoreId[];
   pastOpeningTopics: string[];
+  /** Ringkasan 1–6 keputusan terbaru pemain untuk bahan penilaian reputasi AI. */
+  recentDecisions?: string[];
   customers: DialogueOpeningCustomerInput[];
+}
+
+export interface ReputationAssessment {
+  trafficLevel: ReputationTrafficLevel;
+  /** Dampak tambahan AI terhadap permintaan harian (-20..20%). */
+  demandImpactPct: number;
+  /** Jumlah pelanggan biasa visual yang masuk kanvas Phaser babak ini (0..7). */
+  regularCustomerCount: number;
+  /** Kutipan singkat "buah bibir pasar" dalam Bahasa Minangkabau. */
+  wordOfMouth: string;
+  /** Penjelasan singkat (Bahasa Indonesia) pengaruh reputasi terhadap arus pelanggan. */
+  reason: string;
 }
 
 export interface GeneratedDialogueOpening {
@@ -231,6 +246,7 @@ export interface GeneratedDialogueOpening {
 
 export interface DialogueOpeningResponse {
   isFallback: boolean;
+  reputationAssessment: ReputationAssessment;
   openings: GeneratedDialogueOpening[];
 }
 

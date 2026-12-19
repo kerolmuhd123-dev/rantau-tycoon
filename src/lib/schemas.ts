@@ -25,6 +25,8 @@ import {
   LORE_IDS,
   MODE_CONFIG,
   MOOD_TYPES,
+  REPUTATION_TRAFFIC_BOUNDS,
+  REPUTATION_TRAFFIC_LEVELS,
   STAT_MAX,
   STAT_MIN,
   TOTAL_DAYS,
@@ -162,7 +164,19 @@ export const dialogueOpeningRequestSchema = z.object({
   pastOpeningTopics: z
     .array(z.string().trim().min(1).max(120))
     .transform((topics) => topics.slice(-12)),
+  recentDecisions: z
+    .array(z.string().trim().min(1).max(200))
+    .transform((items) => items.slice(-6))
+    .optional(),
   customers: z.array(dialogueOpeningCustomerInputSchema).min(1).max(4),
+});
+
+export const reputationAssessmentSchema = z.object({
+  trafficLevel: z.enum(REPUTATION_TRAFFIC_LEVELS),
+  demandImpactPct: clampedInt(REPUTATION_TRAFFIC_BOUNDS.demandImpactPct),
+  regularCustomerCount: clampedInt(REPUTATION_TRAFFIC_BOUNDS.regularCustomerCount),
+  wordOfMouth: nonEmptyText,
+  reason: nonEmptyText,
 });
 
 export const generatedDialogueOpeningSchema = z.object({
@@ -178,6 +192,7 @@ export const generatedDialogueOpeningSchema = z.object({
 
 export const dialogueOpeningResponseSchema = z.object({
   isFallback: z.boolean(),
+  reputationAssessment: reputationAssessmentSchema,
   openings: z.array(generatedDialogueOpeningSchema).min(1),
 });
 

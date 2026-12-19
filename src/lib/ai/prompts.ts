@@ -11,6 +11,8 @@ import {
   EVENT_EFFECT_BOUNDS,
   INGREDIENTS,
   KATO_LABELS,
+  REPUTATION_HIGH_THRESHOLD,
+  REPUTATION_LOW_THRESHOLD,
 } from '@/lib/constants';
 import type {
   DialogueOpeningRequest,
@@ -48,6 +50,17 @@ function describeCrowd(multiplier: number): string {
   if (multiplier < 0.9) return `Agak sepi / hujan (×${multiplier.toFixed(2)})`;
   if (multiplier > 1.1) return `Sangat ramai / hari gajian (×${multiplier.toFixed(2)})`;
   return `Ramai normal (×${multiplier.toFixed(2)})`;
+}
+
+function describeReputation(reputation: number): string {
+  const rep = Math.round(reputation);
+  if (rep < REPUTATION_LOW_THRESHOLD) {
+    return `Buruk / Sepi (${rep}/100) — pelanggan mulai menjauh`;
+  }
+  if (rep >= REPUTATION_HIGH_THRESHOLD) {
+    return `Harum / Ramai (${rep}/100) — lapau jadi buah bibir perantau`;
+  }
+  return `Stabil / Normal (${rep}/100)`;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,17 +135,22 @@ Gaya suara tiap karakter (WAJIB memakai Bahasa Minangkabau yang alami & hidup):
 Kartu Buku Tambo Literasi yang valid (referensi akurasi budaya & kuliner):
 ${LORE_GROUNDING}
 
-Tugasmu (batch untuk semua pelanggan pada daftar):
-1. Buat SATU objek opening untuk SETIAP pelanggan dengan customerId persis sama dengan input.
-2. Setiap openingLine (1–3 kalimat) WAJIB menggunakan Bahasa Minangkabau yang alami dan autentik (BUKAN Bahasa Indonesia penuh!):
-   - WAJIB menyisipkan secara alami minimal 1 kondisi lapau terkini (keramaian hari ini, bahan yang sedang mahal, sisa lauk bila ada, reputasi, atau moral/suasana tim) DAN mengaitkannya dengan lauk yang dipesan atau budaya Minangkabau (targetLoreId).
+Tugasmu (batch untuk babak ini):
+1. PERTAMA, isi objek reputationAssessment berdasarkan reputasi lapau terkini, moral tim, keramaian, dan keputusanTerakhir pemain:
+   - Jika reputasi < ${REPUTATION_LOW_THRESHOLD}: WAJIB trafficLevel: "sepi", regularCustomerCount: 0..1 (0 bila reputasi < 20), demandImpactPct: -20..-5. Buat wordOfMouth (1 kalimat Bahasa Minangkabau) tentang kabar kurang sedap / lapau sepi, dan reason (1 kalimat Bahasa Indonesia) yang menjelaskan kenapa lapau sepi.
+   - Jika ${REPUTATION_LOW_THRESHOLD} <= reputasi < ${REPUTATION_HIGH_THRESHOLD}: WAJIB trafficLevel: "normal", regularCustomerCount: 2..4, demandImpactPct: -5..5. Buat wordOfMouth (Bahasa Minangkabau) tentang kondisi lapau yang wajar.
+   - Jika reputasi >= ${REPUTATION_HIGH_THRESHOLD}: WAJIB trafficLevel: "ramai", regularCustomerCount: 5..7 (6..7 bila reputasi >= 82), demandImpactPct: 5..20. Buat wordOfMouth (Bahasa Minangkabau) tentang nama lapau yang harum & ramai pengunjung, dan reason (Bahasa Indonesia) dampak reputasi baik.
+2. KEDUA, buat SATU objek opening untuk SETIAP pelanggan pada daftar dengan customerId persis sama dengan input.
+3. Setiap openingLine (1–3 kalimat) WAJIB menggunakan Bahasa Minangkabau yang alami dan autentik (BUKAN Bahasa Indonesia penuh!):
+   - WAJIB selaras dengan reputationAssessment: bila trafficLevel "sepi", minimal 1 karakter menyinggung lapau yang tampak lengang atau kabar kurang enak di pasar; bila "ramai", minimal 1 karakter memuji lapau yang ramai / jadi buah bibir!
+   - WAJIB menyisipkan secara alami minimal 1 kondisi lapau terkini (reputasi/buah bibir, keramaian hari ini, bahan yang sedang mahal, sisa lauk bila ada, atau moral/suasana tim) DAN mengaitkannya dengan lauk yang dipesan atau budaya Minangkabau (targetLoreId).
    - WAJIB menggunakan topik/sudut pandang SEGAR yang BERBEDA dari pastOpeningTopics agar pemain tidak pernah merasa dialog berulang!
-3. contextHint: 1 kalimat singkat dalam Bahasa Indonesia sebagai petunjuk situasi & siapa lawan bicara (tanpa membocorkan jawaban mentah).
-4. quickReplies: TEPAT 3 contoh balasan yang 100% NYAMBUNG dengan openingLine barumu (boleh memakai Bahasa Minang yang mudah dipahami atau campuran Minang-Indonesia wajar):
+4. contextHint: 1 kalimat singkat dalam Bahasa Indonesia sebagai petunjuk situasi & siapa lawan bicara (tanpa membocorkan jawaban mentah).
+5. quickReplies: TEPAT 3 contoh balasan yang 100% NYAMBUNG dengan openingLine barumu (boleh memakai Bahasa Minang yang mudah dipahami atau campuran Minang-Indonesia wajar):
    - Indeks 0: balasan sangat santun, tepat sesuai kaidah Kato yang diharapkan, dan menjawab pertanyaan/situasi dengan bernas.
    - Indeks 1: balasan sopan tetapi singkat/datar/kurang dalam.
    - Indeks 2: balasan ketus, tidak sopan, atau meremehkan (sebagai contoh keliru yang edukatif).
-5. topicTag: label topik singkat 3–6 kata unik (huruf kecil dipisah tanda hubung, mis. "datuak-cabai-mahal-mutu-randang").
+6. topicTag: label topik singkat 3–6 kata unik (huruf kecil dipisah tanda hubung, mis. "datuak-cabai-mahal-mutu-randang").
 
 ${SAFETY_CORE}`;
 
@@ -142,12 +160,14 @@ ${block({
     hari: req.day,
     kas: rp(req.cash),
     reputasi: req.reputation,
+    statusReputasi: describeReputation(req.reputation),
     moralTim: req.teamMorale,
     keramaian: describeCrowd(req.crowdMultiplier),
     bahanTermahal: INGREDIENTS[req.highestPriceIngredient].name,
     laukPalingBanyakSisa: req.highestWasteDish ? DISHES[req.highestWasteDish].name : null,
     kartuSudahTerbuka: req.unlockedLoreIds,
     pastOpeningTopics: req.pastOpeningTopics,
+    keputusanTerakhir: req.recentDecisions ?? [],
   })}
 
 Daftar pelanggan spesial yang harus dibuatkan dialog pembuka:
