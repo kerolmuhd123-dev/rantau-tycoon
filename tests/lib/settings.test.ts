@@ -24,6 +24,7 @@ describe('settings store (localStorage "rantau-tycoon-settings-v1")', () => {
       musicVolume: 70,
       sfxVolume: 80,
       animationSpeed: 'normal',
+      introMode: 'penuh',
     });
     expect('movementKeys' in DEFAULT_SETTINGS).toBe(false);
     const s = useSettingsStore.getState();
@@ -52,10 +53,12 @@ describe('settings store (localStorage "rantau-tycoon-settings-v1")', () => {
     s.setMusicVolume(25);
     s.setSfxVolume(55);
     s.setAnimationSpeed('cepat');
+    s.setIntroMode('singkat');
     expect(readStored()).toEqual({
       musicVolume: 25,
       sfxVolume: 55,
       animationSpeed: 'cepat',
+      introMode: 'singkat',
     });
   });
 
@@ -85,7 +88,7 @@ describe('settings store (localStorage "rantau-tycoon-settings-v1")', () => {
   it('repairs individual invalid fields while keeping the valid ones and ignoring movementKeys', () => {
     expect(
       parseSettings({ musicVolume: 999, sfxVolume: 'loud', animationSpeed: 'turbo', movementKeys: 'panah' }),
-    ).toEqual({ musicVolume: 100, sfxVolume: 80, animationSpeed: 'normal' });
+    ).toEqual({ musicVolume: 100, sfxVolume: 80, animationSpeed: 'normal', introMode: 'penuh' });
     expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS);
   });
 
@@ -94,5 +97,17 @@ describe('settings store (localStorage "rantau-tycoon-settings-v1")', () => {
     useSettingsStore.getState().resetSettings();
     expect(useSettingsStore.getState().musicVolume).toBe(70);
     expect(readStored()).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('introMode accepts penuh/singkat/mati, repairs invalid values, and defaults for old data', () => {
+    expect(parseSettings({ introMode: 'mati' }).introMode).toBe('mati');
+    expect(parseSettings({ introMode: 'lama-sekali' }).introMode).toBe('penuh');
+    window.localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ musicVolume: 10, sfxVolume: 20, animationSpeed: 'cepat' }),
+    );
+    useSettingsStore.getState().hydrateSettings();
+    expect(useSettingsStore.getState().introMode).toBe('penuh');
+    expect(useSettingsStore.getState().musicVolume).toBe(10);
   });
 });

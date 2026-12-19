@@ -1,5 +1,5 @@
 /**
- * Pengaturan pemain (volume, kecepatan animasi) — tersimpan di `localStorage`
+ * Pengaturan pemain (volume, kecepatan animasi, intro) — tersimpan di `localStorage`
  * terpisah dari save game, divalidasi Zod v4. Data rusak/asing (termasuk field lama
  * seperti `movementKeys`) dipulihkan/diabaikan tanpa crash. SSR-safe: state awal selalu
  * default; `hydrateSettings()` dipanggil di klien.
@@ -11,16 +11,21 @@ export const SETTINGS_STORAGE_KEY = 'rantau-tycoon-settings-v1';
 
 export type AnimationSpeed = 'normal' | 'cepat';
 
+/** Intro "Pulang ka Lapau" saat masuk dari lobby ke game. */
+export type IntroMode = 'penuh' | 'singkat' | 'mati';
+
 export interface GameSettings {
   musicVolume: number;
   sfxVolume: number;
   animationSpeed: AnimationSpeed;
+  introMode: IntroMode;
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
   musicVolume: 70,
   sfxVolume: 80,
   animationSpeed: 'normal',
+  introMode: 'penuh',
 });
 
 /** Pengali kecepatan animasi Phaser per opsi. */
@@ -41,6 +46,7 @@ const settingsSchema = z.object({
   musicVolume: volumeSchema(DEFAULT_SETTINGS.musicVolume),
   sfxVolume: volumeSchema(DEFAULT_SETTINGS.sfxVolume),
   animationSpeed: z.enum(['normal', 'cepat']).catch(DEFAULT_SETTINGS.animationSpeed),
+  introMode: z.enum(['penuh', 'singkat', 'mati']).catch(DEFAULT_SETTINGS.introMode),
 });
 
 /** Validasi + perbaikan per-field. Input non-objek mengembalikan default. */
@@ -73,6 +79,7 @@ export interface SettingsActions {
   setMusicVolume: (value: number) => void;
   setSfxVolume: (value: number) => void;
   setAnimationSpeed: (value: AnimationSpeed) => void;
+  setIntroMode: (value: IntroMode) => void;
   hydrateSettings: () => void;
   resetSettings: () => void;
 }
@@ -84,6 +91,7 @@ function pickSettings(state: GameSettings): GameSettings {
     musicVolume: state.musicVolume,
     sfxVolume: state.sfxVolume,
     animationSpeed: state.animationSpeed,
+    introMode: state.introMode,
   };
 }
 
@@ -99,6 +107,7 @@ export const useSettingsStore = create<SettingsStore>()((set, get) => {
     setMusicVolume: (value) => update({ musicVolume: value }),
     setSfxVolume: (value) => update({ sfxVolume: value }),
     setAnimationSpeed: (value) => update({ animationSpeed: value }),
+    setIntroMode: (value) => update({ introMode: value }),
     hydrateSettings: () => set(readStoredSettings()),
     resetSettings: () => {
       const defaults = { ...DEFAULT_SETTINGS };
