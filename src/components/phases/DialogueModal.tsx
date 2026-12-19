@@ -47,6 +47,11 @@ import type {
   MoodType,
 } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { useSettingsStore } from '@/lib/settings';
+import { KatoCard } from './dialogue/KatoCard';
+import { ReactionBurst } from './dialogue/ReactionBurst';
+import { TypewriterText } from './dialogue/TypewriterText';
+import { getTypingDelayMs } from './dialogue/dialogue-view';
 
 interface ScenarioRecord {
   id: string;
@@ -214,6 +219,14 @@ function DialogueModalBody({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<DialogueResponse | null>(null);
+  const animationSpeed = useSettingsStore((s) => s.animationSpeed);
+  const [reducedMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+  const typingDelayMs = getTypingDelayMs(animationSpeed, reducedMotion);
 
   const dish = DISHES[scenario.dishId];
   const portraitSrc = PORTRAIT_BY_ARCHETYPE[scenario.archetype];
@@ -361,7 +374,12 @@ function DialogueModalBody({
               </div>
             ) : (
               <blockquote className="rounded-xl bg-[#FAF8F5] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] ring-1 ring-[#E7E0D6]">
-                &ldquo;{result ? result.npcReply : scenario.openingLine}&rdquo;
+                &ldquo;
+                <TypewriterText
+                  text={result ? result.npcReply : scenario.openingLine}
+                  delayMs={typingDelayMs}
+                />
+                &rdquo;
               </blockquote>
             )}
 
@@ -396,36 +414,17 @@ function DialogueModalBody({
                 1. Pilih Tag Kaidah Kato Nan Ampek
               </label>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {KATO_STYLES.map((style) => {
-                  const selected = chosenKatoStyle === style;
-                  return (
-                    <button
-                      key={style}
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => setChosenKatoStyle(style)}
-                      aria-pressed={selected}
-                      className={cn(
-                        'flex flex-col rounded-xl border px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#C89B3C]',
-                        selected
-                          ? 'border-[#8B1E1E] bg-[#8B1E1E] text-white shadow-xs ring-2 ring-[#C89B3C]/60'
-                          : 'border-[#E7E0D6] bg-white text-[#1C1917] hover:border-[#C89B3C] hover:bg-[#FDF8EC]',
-                      )}
-                    >
-                      <span className="text-xs font-bold sm:text-sm">
-                        {KATO_LABELS[style]}
-                      </span>
-                      <span
-                        className={cn(
-                          'mt-0.5 text-[11px]',
-                          selected ? 'text-white/85' : 'text-[#57534E]',
-                        )}
-                      >
-                        {KATO_SHORT_DESC[style]}
-                      </span>
-                    </button>
-                  );
-                })}
+                {KATO_STYLES.map((style) => (
+                  <KatoCard
+                    key={style}
+                    style={style}
+                    label={KATO_LABELS[style]}
+                    description={KATO_SHORT_DESC[style]}
+                    selected={chosenKatoStyle === style}
+                    disabled={isSubmitting}
+                    onSelect={setChosenKatoStyle}
+                  />
+                ))}
               </div>
             </div>
 
@@ -498,6 +497,8 @@ function DialogueModalBody({
         ) : (
           /* Evaluation Result */
           <div className="space-y-3">
+            <ReactionBurst grade={result.katoGrade} tipRp={result.bonusTipRp} />
+
             {/* Grade + Score + Deltas */}
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E7E0D6] bg-white p-3.5">
               <Badge
