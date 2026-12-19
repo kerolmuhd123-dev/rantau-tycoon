@@ -81,7 +81,9 @@ describe('morning-view helpers (pure)', () => {
   it('getPlateLevel scales portions to 0..PLATE_STACK_MAX plates', () => {
     expect(getPlateLevel(0, 150)).toBe(0);
     expect(getPlateLevel(1, 150)).toBe(1);
-    expect(getPlateLevel(75, 150)).toBe(PLATE_STACK_MAX / 2);
+    expect(getPlateLevel(34, 150)).toBe(4);
+    expect(getPlateLevel(75, 150)).toBe(6);
+    expect(getPlateLevel(20, 150)).toBeLessThan(getPlateLevel(40, 150));
     expect(getPlateLevel(150, 150)).toBe(PLATE_STACK_MAX);
     expect(getPlateLevel(999, 150)).toBe(PLATE_STACK_MAX);
   });

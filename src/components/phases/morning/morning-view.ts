@@ -63,7 +63,9 @@ export const PLATE_STACK_MAX = 8;
 
 export function getPlateLevel(count: number, cap: number): number {
   if (count <= 0 || cap <= 0) return 0;
-  return Math.min(PLATE_STACK_MAX, Math.max(1, Math.ceil((count / cap) * PLATE_STACK_MAX)));
+  // Skala akar kuadrat: porsi wajar (20–40 dari batas 150) tetap terlihat 3–5 piring.
+  const ratio = Math.min(1, count / cap);
+  return Math.min(PLATE_STACK_MAX, Math.max(1, Math.ceil(Math.sqrt(ratio) * PLATE_STACK_MAX)));
 }
 
 export type MarginTone = 'good' | 'mid' | 'low';
