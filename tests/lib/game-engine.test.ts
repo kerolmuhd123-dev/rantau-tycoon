@@ -11,7 +11,10 @@ import {
   findHighestWasteDish,
   generateCrowdMultiplier,
   generateMarketPrices,
+  getBaselineRegularCustomerCount,
+  getBaselineReputationDemandImpactPct,
   getDaysInRound,
+  getReputationTrafficLevel,
   simulateRollingRound,
   validateDailyPlan,
 } from '@/lib/game-engine';
@@ -194,6 +197,62 @@ describe('validateDailyPlan & simulateRollingRound', () => {
       startingCash: 9_000_000,
     };
     expect(simulateRollingRound(input)).toEqual(simulateRollingRound(input));
+  });
+
+  it('maps reputation monotonically to traffic level, baseline regular customer count, and demand impact', () => {
+    expect(getReputationTrafficLevel(10)).toBe('sepi');
+    expect(getReputationTrafficLevel(34)).toBe('sepi');
+    expect(getReputationTrafficLevel(35)).toBe('normal');
+    expect(getReputationTrafficLevel(50)).toBe('normal');
+    expect(getReputationTrafficLevel(69)).toBe('normal');
+    expect(getReputationTrafficLevel(70)).toBe('ramai');
+    expect(getReputationTrafficLevel(95)).toBe('ramai');
+
+    expect(getBaselineRegularCustomerCount(10)).toBe(0);
+    expect(getBaselineRegularCustomerCount(28)).toBe(1);
+    expect(getBaselineRegularCustomerCount(50)).toBe(3);
+    expect(getBaselineRegularCustomerCount(75)).toBe(5);
+    expect(getBaselineRegularCustomerCount(95)).toBe(7);
+
+    // Monoton naik dari reputasi 0 ke 100
+    for (let rep = 0; rep < 100; rep += 5) {
+      expect(getBaselineRegularCustomerCount(rep + 5)).toBeGreaterThanOrEqual(
+        getBaselineRegularCustomerCount(rep),
+      );
+      expect(getBaselineReputationDemandImpactPct(rep + 5)).toBeGreaterThanOrEqual(
+        getBaselineReputationDemandImpactPct(rep),
+      );
+    }
+
+    expect(getBaselineReputationDemandImpactPct(15)).toBeLessThan(0);
+    expect(getBaselineReputationDemandImpactPct(50)).toBe(0);
+    expect(getBaselineReputationDemandImpactPct(85)).toBeGreaterThan(0);
+  });
+
+  it('applies clamped aiDemandImpactPct deterministically inside simulateRollingRound', () => {
+    const base = {
+      portions: uniformPlan(MAX_PORTIONS_PER_DISH),
+      prices: basePrices,
+      daysInRound: 10,
+      reputation: 50,
+      teamMorale: 75,
+      crowdMultiplier: 1,
+      startingCash: 100_000_000,
+    };
+    const neutral = simulateRollingRound(base);
+    const quiet = simulateRollingRound({ ...base, aiDemandImpactPct: -20 });
+    const busy = simulateRollingRound({ ...base, aiDemandImpactPct: 20 });
+    const extremeLow = simulateRollingRound({ ...base, aiDemandImpactPct: -999 });
+    const extremeHigh = simulateRollingRound({ ...base, aiDemandImpactPct: 999 });
+
+    const sold = (s: typeof neutral) => DISH_IDS.reduce((sum, d) => sum + s.soldPortions[d], 0);
+    expect(sold(quiet)).toBeLessThan(sold(neutral));
+    expect(sold(busy)).toBeGreaterThan(sold(neutral));
+    expect(quiet.totalSalesRevenue).toBeLessThan(neutral.totalSalesRevenue);
+    expect(busy.totalSalesRevenue).toBeGreaterThan(neutral.totalSalesRevenue);
+    // Clamping ketat [-20, +20] mencegah angka AI ekstrem merusak ekonomi
+    expect(extremeLow).toEqual(quiet);
+    expect(extremeHigh).toEqual(busy);
   });
 });
 

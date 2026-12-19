@@ -43,6 +43,7 @@ export const MOOD_TYPES = ['happy', 'neutral', 'upset'] as const;
 export const KATO_GRADES = ['tepat', 'kurang_tepat', 'keliru'] as const;
 export const EVENT_CATEGORIES = ['pasar', 'karyawan', 'budaya', 'pelanggan'] as const;
 export const GAME_OVER_REASONS = ['cash', 'reputation', 'morale'] as const;
+export const REPUTATION_TRAFFIC_LEVELS = ['sepi', 'normal', 'ramai'] as const;
 
 /** 12 kartu Buku Tambo Literasi — sinkron dengan `data/minang-lore.json`. */
 export const LORE_IDS = [
@@ -84,6 +85,10 @@ export const MORALE_HIGH_THRESHOLD = 70;
 export const MORALE_HIGH_DEMAND_BONUS = 0.05;
 export const MORALE_LOW_THRESHOLD = 40;
 export const MORALE_LOW_DEMAND_PENALTY = 0.15;
+
+/** Ambang tingkat arus pelanggan berdasarkan reputasi lapau (per babak). */
+export const REPUTATION_LOW_THRESHOLD = 35;
+export const REPUTATION_HIGH_THRESHOLD = 70;
 
 /** Batas slider porsi masak harian per lauk di Fase Pagi. */
 export const MAX_PORTIONS_PER_DISH = 150;
@@ -220,6 +225,30 @@ export const EVENT_EFFECT_BOUNDS = {
   moraleDelta: { min: -15, max: 15 },
   panjarAmount: { min: 0, max: 1_000_000 },
 } as const satisfies Record<string, NumericBounds>;
+
+export const REPUTATION_TRAFFIC_BOUNDS = {
+  demandImpactPct: { min: -20, max: 20 },
+  regularCustomerCount: { min: 0, max: 7 },
+} as const satisfies Record<string, NumericBounds>;
+
+/** Rentang aman per tingkat reputasi agar penilaian AI tidak pernah bertolak belakang dengan skor reputasi. */
+export const REPUTATION_TIER_BOUNDS = {
+  sepi: {
+    demandImpactPct: { min: -20, max: -5 },
+    regularCustomerCount: { min: 0, max: 1 },
+  },
+  normal: {
+    demandImpactPct: { min: -5, max: 5 },
+    regularCustomerCount: { min: 2, max: 4 },
+  },
+  ramai: {
+    demandImpactPct: { min: 5, max: 20 },
+    regularCustomerCount: { min: 5, max: 7 },
+  },
+} as const satisfies Record<
+  (typeof REPUTATION_TRAFFIC_LEVELS)[number],
+  Record<'demandImpactPct' | 'regularCustomerCount', NumericBounds>
+>;
 
 // ---------------------------------------------------------------------------
 // AI

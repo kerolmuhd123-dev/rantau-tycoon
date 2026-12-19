@@ -8,6 +8,7 @@ import {
   KATO_GRADES,
   LORE_IDS,
   MOOD_TYPES,
+  REPUTATION_TIER_BOUNDS,
 } from '@/lib/constants';
 import {
   clampNumber,
@@ -15,8 +16,12 @@ import {
   dialogueResponseSchema,
   eventResponseSchema,
   evaluateResponseSchema,
+  generatedDialogueOpeningSchema,
+  reputationAssessmentSchema,
 } from '@/lib/schemas';
+import { getReputationTrafficLevel } from '@/lib/game-engine';
 import {
+  buildReputationAssessmentFallback,
   buildSingleOpeningFallback,
   isDisrespectfulMessage,
   UPSET_NPC_REPLY,
@@ -29,6 +34,7 @@ import type {
   EvaluateResponse,
   EventResponse,
   LoreId,
+  ReputationAssessment,
 } from '@/lib/types';
 
 /**
@@ -71,7 +77,14 @@ export const dialogueAiSchema = z.object({
   unlockLoreId: z.enum(LORE_IDS).nullable().catch(null),
 });
 
-export const dialogueOpeningAiSchema = dialogueOpeningResponseSchema.omit({ isFallback: true });
+/**
+ * Skema keluaran model `/api/ai/dialogue-opening` — menempatkan `reputationAssessment`
+ * SEBELUM `openings` agar penilaian AI terhadap reputasi ikut mewarnai sapaan NPC.
+ */
+export const dialogueOpeningAiSchema = z.object({
+  reputationAssessment: reputationAssessmentSchema,
+  openings: z.array(generatedDialogueOpeningSchema).min(1),
+});
 export const eventAiSchema = eventResponseSchema.omit({ isFallback: true });
 export const evaluateAiSchema = evaluateResponseSchema.omit({ isFallback: true });
 
@@ -113,8 +126,40 @@ export function finalizeDialogue(raw: unknown, req: DialogueRequest): DialogueRe
 }
 
 /**
- * Validasi batch pembuka dialog dari AI:
- * - Menyelaraskan urutan dengan `req.customers`.
+ * Menyelaraskan penilaian reputasi AI terhadap tier reputasi sebenarnya:
+ * - Jika AI menilai selaras dengan tier reputasi (`sepi`/`normal`/`ramai`), pertahankan
+ *   teks Bahasa Minang `wordOfMouth` & `reason` dari AI serta clamp angka ke batas tier.
+ * - Jika AI bertolak belakang dengan reputasi (mis. reputasi buruk tapi bilang ramai),
+ *   kunci ke tier yang benar dan pakai narasi fallback yang konsisten.
+ */
+function alignReputationAssessment(
+  rawAssessment: unknown,
+  req: DialogueOpeningRequest,
+): ReputationAssessment {
+  const expectedTier = getReputationTrafficLevel(req.reputation);
+  const tierBounds = REPUTATION_TIER_BOUNDS[expectedTier];
+  const fallback = buildReputationAssessmentFallback(req);
+  const parsed = reputationAssessmentSchema.safeParse(rawAssessment);
+  if (!parsed.success) return fallback;
+
+  const matchedTier = parsed.data.trafficLevel === expectedTier;
+  return reputationAssessmentSchema.parse({
+    trafficLevel: expectedTier,
+    demandImpactPct: matchedTier
+      ? clampNumber(parsed.data.demandImpactPct, tierBounds.demandImpactPct)
+      : fallback.demandImpactPct,
+    regularCustomerCount: matchedTier
+      ? clampNumber(parsed.data.regularCustomerCount, tierBounds.regularCustomerCount)
+      : fallback.regularCustomerCount,
+    wordOfMouth: matchedTier ? parsed.data.wordOfMouth : fallback.wordOfMouth,
+    reason: matchedTier ? parsed.data.reason : fallback.reason,
+  });
+}
+
+/**
+ * Validasi batch pembuka dialog + penilaian reputasi dari AI:
+ * - Menyelaraskan `reputationAssessment` agar selalu konsisten dengan skor reputasi.
+ * - Menyelaraskan urutan `openings` dengan `req.customers`.
  * - Jika AI melewatkan sebagian `customerId`, melengkapi slot yang hilang dari `data/scenarios.json`.
  * - Jika tak satu pun `customerId` cocok, melempar error agar Route Handler jatuh ke fallback penuh (`isFallback: true`).
  */
@@ -122,8 +167,10 @@ export function finalizeDialogueOpening(
   raw: unknown,
   req: DialogueOpeningRequest,
 ): DialogueOpeningResponse {
-  const ai = dialogueOpeningResponseSchema.parse({ ...(raw as object), isFallback: false });
-  const byId = new Map(ai.openings.map((item) => [item.customerId, item]));
+  const rawObj = (raw ?? {}) as Record<string, unknown>;
+  const reputationAssessment = alignReputationAssessment(rawObj.reputationAssessment, req);
+  const rawOpenings = z.array(generatedDialogueOpeningSchema).min(1).parse(rawObj.openings);
+  const byId = new Map(rawOpenings.map((item) => [item.customerId, item]));
   let matchedCount = 0;
 
   const openings = req.customers.map((customer) => {
@@ -139,7 +186,11 @@ export function finalizeDialogueOpening(
     throw new Error('Tidak ada customerId yang cocok dari output AI dialogue-opening.');
   }
 
-  return dialogueOpeningResponseSchema.parse({ isFallback: false, openings });
+  return dialogueOpeningResponseSchema.parse({
+    isFallback: false,
+    reputationAssessment,
+    openings,
+  });
 }
 
 /** Validasi + clamp ulang, dan pastikan 3 id opsi unik (dipakai sebagai React key). */

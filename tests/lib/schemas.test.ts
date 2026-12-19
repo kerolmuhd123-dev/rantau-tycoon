@@ -20,11 +20,15 @@ import {
   LORE_IDS,
   EVENT_EFFECT_BOUNDS,
   DIALOGUE_BOUNDS,
+  REPUTATION_TRAFFIC_BOUNDS,
+  REPUTATION_TIER_BOUNDS,
+  REPUTATION_TRAFFIC_LEVELS,
 } from '@/lib/constants';
 import {
   clampEventEffects,
   dialogueOpeningRequestSchema,
   dialogueOpeningResponseSchema,
+  reputationAssessmentSchema,
   dialogueResponseSchema,
   eventResponseSchema,
   evaluateResponseSchema,
@@ -440,11 +444,24 @@ describe('dialogueOpening schemas', () => {
     ],
   };
 
-  it('parses valid dialogue opening request and response and trims quickReplies to 3', () => {
+  it('parses valid dialogue opening request and response, trims quickReplies to 3, and clamps reputationAssessment', () => {
     expect(dialogueOpeningRequestSchema.parse(openingReqExample)).toEqual(openingReqExample);
+
+    const parsedWithDecisions = dialogueOpeningRequestSchema.parse({
+      ...openingReqExample,
+      recentDecisions: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'],
+    });
+    expect(parsedWithDecisions.recentDecisions).toEqual(['C', 'D', 'E', 'F', 'G', 'H']);
 
     const parsed = dialogueOpeningResponseSchema.parse({
       isFallback: false,
+      reputationAssessment: {
+        trafficLevel: 'ramai',
+        demandImpactPct: 99,
+        regularCustomerCount: 25,
+        wordOfMouth: 'Namo lapau ko harum bana di pasa!',
+        reason: 'Reputasi tinggi menarik banyak pelanggan.',
+      },
       openings: [
         {
           customerId: 'r1-sp-1-scn-datuak-rendang',
@@ -456,15 +473,45 @@ describe('dialogueOpening schemas', () => {
       ],
     });
     expect(parsed.openings[0].quickReplies).toEqual(['Opsi 1', 'Opsi 2', 'Opsi 3']);
+    expect(parsed.reputationAssessment.demandImpactPct).toBe(
+      REPUTATION_TRAFFIC_BOUNDS.demandImpactPct.max,
+    );
+    expect(parsed.reputationAssessment.regularCustomerCount).toBe(
+      REPUTATION_TRAFFIC_BOUNDS.regularCustomerCount.max,
+    );
+
+    const lowClamped = reputationAssessmentSchema.parse({
+      trafficLevel: 'sepi',
+      demandImpactPct: -120,
+      regularCustomerCount: -5,
+      wordOfMouth: 'Lapau langang bana hari ko.',
+      reason: 'Reputasi turun membuat pelanggan enggan mampir.',
+    });
+    expect(lowClamped.demandImpactPct).toBe(REPUTATION_TRAFFIC_BOUNDS.demandImpactPct.min);
+    expect(lowClamped.regularCustomerCount).toBe(REPUTATION_TRAFFIC_BOUNDS.regularCustomerCount.min);
+    expect(REPUTATION_TRAFFIC_LEVELS).toEqual(['sepi', 'normal', 'ramai']);
+    expect(REPUTATION_TIER_BOUNDS.sepi.regularCustomerCount.max).toBeLessThan(
+      REPUTATION_TIER_BOUNDS.normal.regularCustomerCount.min,
+    );
+    expect(REPUTATION_TIER_BOUNDS.normal.regularCustomerCount.max).toBeLessThan(
+      REPUTATION_TIER_BOUNDS.ramai.regularCustomerCount.min,
+    );
   });
 
-  it('rejects empty customers array or fewer than 3 quickReplies', () => {
+  it('rejects empty customers array, fewer than 3 quickReplies, or invalid reputationAssessment trafficLevel', () => {
     expect(
       dialogueOpeningRequestSchema.safeParse({ ...openingReqExample, customers: [] }).success,
     ).toBe(false);
     expect(
       dialogueOpeningResponseSchema.safeParse({
         isFallback: false,
+        reputationAssessment: {
+          trafficLevel: 'normal',
+          demandImpactPct: 0,
+          regularCustomerCount: 3,
+          wordOfMouth: 'Wajar',
+          reason: 'Normal',
+        },
         openings: [
           {
             customerId: 'c1',
@@ -474,6 +521,15 @@ describe('dialogueOpening schemas', () => {
             topicTag: 'tag',
           },
         ],
+      }).success,
+    ).toBe(false);
+    expect(
+      reputationAssessmentSchema.safeParse({
+        trafficLevel: 'membludak',
+        demandImpactPct: 10,
+        regularCustomerCount: 5,
+        wordOfMouth: 'Rami',
+        reason: 'Bagus',
       }).success,
     ).toBe(false);
   });

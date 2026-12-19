@@ -342,7 +342,7 @@ export interface GameActions {
   submitMorningPlan: (portions: Record<DishId, number>) => MorningPlanResult;
   /** `summary` opsional untuk log keputusan, mis. "Melayani Datuak dengan Kato Mandaki". */
   applyDialogueOutcome: (result: DialogueResponse, summary?: string) => void;
-  finishNoonPhase: () => RoundSummary | null;
+  finishNoonPhase: (aiDemandImpactPct?: number) => RoundSummary | null;
   setCurrentEvent: (event: EventResponse | null) => void;
   applyEveningChoice: (choice: EventChoice) => void;
   setOwnerSharePct: (pct: number) => void;
@@ -431,7 +431,7 @@ export const useGameStore = create<GameStore>()((set, get) => {
       });
     },
 
-    finishNoonPhase: () => {
+    finishNoonPhase: (aiDemandImpactPct = 0) => {
       const s = get();
       if (s.phase !== 'noon') return null;
       const daysInRound = getDaysInRound(s.mode, s.round);
@@ -445,6 +445,7 @@ export const useGameStore = create<GameStore>()((set, get) => {
         crowdMultiplier: s.crowdMultiplier,
         startingCash: s.cash,
         upgradeEffects,
+        aiDemandImpactPct,
       });
       const next: GameState = {
         ...s,

@@ -92,7 +92,7 @@ Menilai dialog bebas pemain terhadap *Kato Nan Ampek* & literasi kuliner/adat Mi
 - Jika `katoGrade !== 'keliru'`, `unlockLoreId` divalidasi harus berada dalam daftar 12 ID valid `data/minang-lore.json` (default ke `targetLoreId` bila belum terbuka).
 
 ### 3.1b `POST /api/ai/dialogue-opening`
-Menghasilkan **batch sapaan pembuka dinamis berbahasa Minangkabau** (di-prefetch di latar belakang begitu pemain menekan **"Buka Lapau!"**) untuk 1–2 pelanggan spesial pada babak berjalan agar dialog keempat karakter selalu bervariasi dan menyatu dengan kondisi lapau terkini.
+Menghasilkan **penilaian reputasi babak (`reputationAssessment`)** sekaligus **batch sapaan pembuka dinamis berbahasa Minangkabau** (dipanggil sekali per babak saat pemain menekan **"Buka Lapau!"**) untuk 1–2 pelanggan spesial agar jumlah tamu visual di Phaser, permintaan harian, dan dialog keempat karakter selaras dengan reputasi & kondisi lapau terkini.
 
 **Request JSON:**
 ```json
@@ -107,6 +107,7 @@ Menghasilkan **batch sapaan pembuka dinamis berbahasa Minangkabau** (di-prefetch
   "highestWasteDish": "kakap",
   "unlockedLoreIds": [],
   "pastOpeningTopics": ["datuak-rendang-empat-unsur"],
+  "recentDecisions": ["Melayani Datuak (Rendang Daging) — tutur tepat"],
   "customers": [
     {
       "customerId": "r1-sp-1-scn-datuak-rendang",
@@ -120,10 +121,17 @@ Menghasilkan **batch sapaan pembuka dinamis berbahasa Minangkabau** (di-prefetch
 }
 ```
 
-**Response JSON (HTTP 200 — Zod validated):**
+**Response JSON (HTTP 200 — Zod validated & tier-clamped):**
 ```json
 {
   "isFallback": false,
+  "reputationAssessment": {
+    "trafficLevel": "normal",
+    "demandImpactPct": 3,
+    "regularCustomerCount": 4,
+    "wordOfMouth": "Lapau ko mulai dikenal di pasa, pelanggan tetap mulai baliak makan siang.",
+    "reason": "Reputasi stabil cenderung naik menjaga arus pelanggan tetap sehat."
+  },
   "openings": [
     {
       "customerId": "r1-sp-1-scn-datuak-rendang",
@@ -139,7 +147,13 @@ Menghasilkan **batch sapaan pembuka dinamis berbahasa Minangkabau** (di-prefetch
   ]
 }
 ```
-**Bounds & Fallback:** `customers.length`: `1..4`, `quickReplies.length === 3` (indeks 0 santun/tepat, indeks 1 netral, indeks 2 keliru/ketus; diacak *Fisher-Yates* di UI), `openingLine` dalam Bahasa Minangkabau alami, `contextHint` dalam Bahasa Indonesia, `pastOpeningTopics` dibatasi 12 tema terakhir untuk anti-pengulangan. Jika Gemini gagal/429/timeout `10_000 ms`, endpoint tetap mengembalikan HTTP `200` dengan `isFallback: true` memakai skenario cadangan dari `data/scenarios.json`.
+**Bounds, Tier-Clamping & Fallback:**
+- `reputationAssessment` dinilai AI sebelum `openings` dan dikunci ketat per tingkat reputasi agar tidak pernah bertolak belakang:
+  - Reputasi `< 35` (`sepi`): `regularCustomerCount` `0..1`, `demandImpactPct` `-20..-5` (%).
+  - Reputasi `35..69` (`normal`): `regularCustomerCount` `2..4`, `demandImpactPct` `-5..5` (%).
+  - Reputasi `>= 70` (`ramai`): `regularCustomerCount` `5..7`, `demandImpactPct` `5..20` (%).
+- `demandImpactPct` hanya menjadi modifier ter-clamp di dalam `simulateRollingRound` (`src/lib/game-engine.ts`); seluruh angka Rupiah, HPP, Zakat 2,5%, dan Sistem Mato tetap **100% deterministik**.
+- `customers.length`: `1..4`, `quickReplies.length === 3` (indeks 0 santun/tepat, indeks 1 netral, indeks 2 keliru/ketus; diacak *Fisher-Yates* di UI), `openingLine` & `wordOfMouth` dalam Bahasa Minangkabau alami, `contextHint` & `reason` dalam Bahasa Indonesia, `pastOpeningTopics` dibatasi 12 tema terakhir, `recentDecisions` opsional maks. 6 entri terakhir. Jika Gemini gagal/429/timeout `10_000 ms`, endpoint tetap mengembalikan HTTP `200` dengan `isFallback: true` memakai `reputationAssessment` deterministik dan skenario cadangan dari `data/scenarios.json`.
 
 ### 3.2 `POST /api/ai/event`
 Menghasilkan 1 peristiwa dinamis & dilema khas perantauan/kongsi di Fase Sore.
