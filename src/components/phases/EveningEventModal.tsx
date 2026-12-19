@@ -47,6 +47,7 @@ import type {
   RoundSummary,
 } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { RoundReport } from './settlement/RoundReport';
 
 interface LoreRecord {
   id: LoreId;
@@ -353,6 +354,7 @@ function EveningEventBody({
 
       {/* Scrollable Body */}
       <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <RoundReport round={round} summary={lastRoundSummary} />
         {status === 'loading' && (
           <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-[#E7E0D6] bg-white px-6 py-12 text-center">
             <div className="flex size-12 items-center justify-center rounded-full bg-[#FDF8EC] ring-1 ring-[#E8D49E]">
