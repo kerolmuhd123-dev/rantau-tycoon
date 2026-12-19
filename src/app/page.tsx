@@ -55,6 +55,12 @@ import {
   getUpgradeEffects,
   isDecorAvailable,
 } from '@/lib/upgrades';
+import { IntroTransition } from '@/components/intro/IntroTransition';
+import {
+  INTRO_SEEN_SESSION_KEY,
+  resolveIntroVariant,
+  type IntroVariant,
+} from '@/components/intro/intro-logic';
 import type {
   CustomerArchetype,
   DialogueOpeningRequest,
@@ -567,6 +573,34 @@ export default function HomePage() {
     setMuted((prev) => !prev);
   }, []);
 
+  // Intro "Pulang ka Lapau": hanya saat masuk dari lobby (Mode Demo, Mode Penuh, Lanjutkan).
+  const [introVariant, setIntroVariant] = useState<Exclude<IntroVariant, 'mati'> | null>(null);
+  const beginIntro = useCallback(() => {
+    let seenThisSession = false;
+    try {
+      seenThisSession = window.sessionStorage.getItem(INTRO_SEEN_SESSION_KEY) === '1';
+    } catch {
+      // sessionStorage tidak tersedia: anggap belum pernah ditonton.
+    }
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const variant = resolveIntroVariant({
+      setting: useSettingsStore.getState().introMode,
+      seenThisSession,
+      reducedMotion,
+    });
+    if (variant === 'penuh') {
+      try {
+        window.sessionStorage.setItem(INTRO_SEEN_SESSION_KEY, '1');
+      } catch {
+        // abaikan
+      }
+    }
+    setIntroVariant(variant === 'mati' ? null : variant);
+  }, []);
+  const handleIntroDone = useCallback(() => setIntroVariant(null), []);
+
   const handleStartGame = useCallback(
     (selectedMode: GameMode) => {
       usedScenarioIdsRef.current.clear();
@@ -583,9 +617,10 @@ export default function HomePage() {
       setRenoFocus(null);
       setTamboOpen(false);
       startNewGame(selectedMode);
+      beginIntro();
       setScreen('game');
     },
-    [clearPrefetchedOpenings, startNewGame],
+    [clearPrefetchedOpenings, startNewGame, beginIntro],
   );
 
   const handleContinueGame = useCallback(() => {
@@ -598,7 +633,10 @@ export default function HomePage() {
     setRenoSheetItem(null);
     setRenoFocus(null);
     setTamboOpen(false);
-    if (screen === 'lobby') setSceneReady(false);
+    if (screen === 'lobby') {
+      setSceneReady(false);
+      beginIntro();
+    }
     if (s.phase === 'noon') {
       const wave = buildNoonCustomerWave({
         mode: s.mode,
@@ -618,7 +656,7 @@ export default function HomePage() {
       setServiceWave([]);
     }
     setScreen('game');
-  }, [clearPrefetchedOpenings, prefetchNoonOpenings, screen]);
+  }, [clearPrefetchedOpenings, prefetchNoonOpenings, screen, beginIntro]);
 
   const handleReturnTitle = useCallback(() => {
     dispatchedWaveKeyRef.current = null;
@@ -628,6 +666,7 @@ export default function HomePage() {
     setRenoFocus(null);
     setSceneReady(false);
     setTamboOpen(false);
+    setIntroVariant(null);
     setScreen('lobby');
   }, [clearPrefetchedOpenings]);
 
@@ -762,10 +801,20 @@ export default function HomePage() {
     );
   }
 
-  const isSettlementOpen = !decorOpen && (phase === 'settlement' || phase === 'gameover');
+  // Modal fase ditahan selama Mode Dekor atau intro berjalan (modal base-ui membuat elemen lain inert).
+  const modalsBlocked = decorOpen || introVariant !== null;
+  const isSettlementOpen = !modalsBlocked && (phase === 'settlement' || phase === 'gameover');
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#FAF8F5] text-[#1C1917]">
+      {introVariant && (
+        <IntroTransition
+          variant={introVariant}
+          animationSpeed={animationSpeed}
+          soundVolume={muted ? 0 : sfxVolume}
+          onDone={handleIntroDone}
+        />
+      )}
       <TopHud
         day={day}
         round={round}
@@ -909,7 +958,7 @@ export default function HomePage() {
 
       {/* Modal Fase Pagi — Pasar & Takar Masak */}
       <MorningModal
-        open={!decorOpen && phase === 'morning'}
+        open={!modalsBlocked && phase === 'morning'}
         round={round}
         totalRounds={totalRounds}
         day={day}
@@ -928,7 +977,7 @@ export default function HomePage() {
 
       {/* Modal Fase Siang — Dialog AI Kato Nan Ampek */}
       <DialogueModal
-        open={!decorOpen && phase === 'noon' && activeCustomer !== null}
+        open={!modalsBlocked && phase === 'noon' && activeCustomer !== null}
         scenarioId={activeCustomer?.scenarioId ?? null}
         round={round}
         day={day}
@@ -952,7 +1001,7 @@ export default function HomePage() {
 
       {/* Modal Fase Sore — AI Dynamic Event Director */}
       <EveningEventModal
-        open={!decorOpen && phase === 'evening'}
+        open={!modalsBlocked && phase === 'evening'}
         round={round}
         totalRounds={totalRounds}
         day={day}

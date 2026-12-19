@@ -9,6 +9,7 @@ import {
   type ServiceCustomer,
 } from '@/game/event-bus';
 import { STORAGE_KEY, useGameStore } from '@/lib/store';
+import { useSettingsStore } from '@/lib/settings';
 import type {
   DialogueOpeningRequest,
   DialogueOpeningResponse,
@@ -196,6 +197,9 @@ function installMockFetch(options: { upsetDialogue?: boolean } = {}) {
 describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo Loop', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
+    // Alur utama dites tanpa intro; intro punya test sendiri di bawah.
+    useSettingsStore.getState().setIntroMode('mati');
     gameEventBus.removeAllListeners();
     gameEventBus.clearLastPayloads();
     useGameStore.getState().resetGame();
@@ -555,5 +559,34 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
     expect(sentPayload.openingLine).toContain('[AI Dinamis Babak 1]');
 
     offStart();
+  });
+
+  it('plays the Pulang ka Lapau intro when entering from the lobby (full first, then short) and can be skipped', async () => {
+    useSettingsStore.getState().setIntroMode('penuh');
+    render(<HomePage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Main$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
+
+    const intro = await screen.findByRole('dialog', { name: /Intro Pulang ka Lapau/i });
+    expect(intro.getAttribute('data-variant')).toBe('penuh');
+    expect(window.sessionStorage.getItem('rantau-intro-seen')).toBe('1');
+    // Game (kanvas Lapau) sudah dirender di belakang intro; modal Fase Pagi menunggu intro selesai
+    expect(screen.getByLabelText(/Kanvas Lapau Rumah Makan Padang/i)).toBeTruthy();
+    expect(screen.queryByText(/Pasar Pagi & Takar Masak Harian/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Lewati/i }));
+    expect(screen.queryByRole('dialog', { name: /Intro Pulang ka Lapau/i })).toBeNull();
+    expect(await screen.findByText(/Pasar Pagi & Takar Masak Harian/i)).toBeTruthy();
+
+    // Buka ulang game (save & sesi browser sama) lalu Lanjutkan -> versi singkat
+    cleanup();
+    render(<HomePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Main$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Lanjutkan Permainan/i }));
+    const shortIntro = await screen.findByRole('dialog', { name: /Intro Pulang ka Lapau/i });
+    expect(shortIntro.getAttribute('data-variant')).toBe('singkat');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: /Intro Pulang ka Lapau/i })).toBeNull();
   });
 });
