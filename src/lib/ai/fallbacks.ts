@@ -62,19 +62,19 @@ const NPC_REPLY: Record<CustomerArchetype, { good: string; meh: string; upset: s
     upset: 'Astagfirullah, Nak! Baa kok kasa bana caro mangecek ka urang tuo? Hilang bana raso jo pareso di lapau ko — ambo indak jadi balanjo lamo-lamo di siko!',
   },
   mahasiswa: {
-    good: 'Mantap, Da! Raso cando di kampuang. Bisuak ambo bawo kawan-kawan ciek kos ka siko.',
-    meh: 'Eh, santai se, Da. Kito kan sabaya, indak paralu bana kaku-kaku bitu.',
-    upset: 'Waduh, santai dong Bang, kok ngegas dan ketus banget sih? Padahal aku datang baik-baik mau makan, jadi ilfeel nih!',
+    good: 'Mantap bana, Da! Raso cando di kampuang. Bisuak ambo bawo kawan-kawan ciek kos ka siko.',
+    meh: 'Eh, santai se lah, Da. Kito kan sabaya, indak paralu bana kaku-kaku bitu.',
+    upset: 'Onde mande, santai se lah, Da! Baa kok mangecek kasa jo ketus bana bitu? Ambo datang elok-elok nio makan, jadi hilang salero ko!',
   },
   adik_pelajar: {
-    good: 'Wah, tarimo kasih, Uda! Ambo jadi tau caritonyo. Tugas sakola ambo pasti rancak.',
+    good: 'Wah, tarimo kasih banyak, Uda! Ambo jadi tau caritonyo. Tugas sakola ambo pasti rancak.',
     meh: 'Ambo agak takuik batanyo lai, Uda... tapi tarimo kasih lah manjawab.',
-    upset: 'Maaf Kak... aku cuma bertanya baik-baik kok dibentak dan diremehkan begitu. Aku jadi sedih dan takut makan di sini lagi.',
+    upset: 'Maaf, Uda... ambo cuma batanyo elok-elok, baa kok dibantak jo diremehan bitu? Jadi sadiah jo takuik ambo makan di siko lai.',
   },
   sumando: {
-    good: 'Pandai bana mamiliah kato. Raso hati ko jadi sanang, indak ado nan tasingguang.',
-    meh: 'Baiklah... tapi kato-kato nan langsuang bitu agak taraso di hati, yo.',
-    upset: 'Sungguh disayangkan sekali tutur kata seperti itu kepada tamu. Raso jo pareso tampaknya tak lagi dijaga di sini — biarlah kami pamit saja.',
+    good: 'Pandai bana Uda mamiliah kato. Raso hati ko jadi sanang, indak ado nan tasingguang.',
+    meh: 'Baiklah, Uda... tapi kato-kato nan langsuang bitu agak taraso di hati, yo.',
+    upset: 'Sungguah tasabuik di hati mandanga kato nan kasa bitu ka tamu. Raso jo pareso lah indak tajago lai di siko — eloklah kami pamit sajo.',
   },
 };
 

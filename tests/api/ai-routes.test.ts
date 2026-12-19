@@ -26,6 +26,7 @@ import {
   buildEventFallback,
   buildEvaluateFallback,
   isDisrespectfulMessage,
+  UPSET_NPC_REPLY,
 } from '@/lib/ai/fallbacks';
 import scenariosData from '../../data/scenarios.json';
 import type {
@@ -151,6 +152,8 @@ describe('POST /api/ai/dialogue', () => {
     expect(opts.timeoutMs).toBe(10_000);
     expect(opts.systemPrompt).toContain('lore-rendang');
     expect(opts.systemPrompt).toContain('Mandaki');
+    expect(opts.systemPrompt).toMatch(/npcReply.*Bahasa Minangkabau/i);
+    expect(opts.systemPrompt).not.toContain('berbahasa Indonesia dengan sentuhan bahasa Minang');
     expect(opts.userPrompt).toContain(dialogueReq.playerMessage);
 
     // Pastikan skema AI menilai playerTone & mood SEBELUM menghasilkan npcReply, dan valid untuk Gemini responseJsonSchema.
@@ -370,6 +373,7 @@ describe('POST /api/ai/dialogue-opening', () => {
 
     const opts = mockedGemini.mock.calls[0][0];
     expect(opts.timeoutMs).toBe(10_000);
+    expect(opts.systemPrompt).toMatch(/openingLine.*Bahasa Minangkabau/i);
     expect(opts.userPrompt).toContain('Cabai Merah');
     expect(opts.userPrompt).toContain('datuak-rendang-empat-unsur');
     expect(opts.userPrompt).toContain('Gulai Kepala Kakap');
@@ -612,6 +616,12 @@ describe('contextual fallbacks', () => {
     // "bro" santun kepada mahasiswa TIDAK dianggap kasar, tetapi kepada Datuak dianggap tidak pantas
     expect(isDisrespectfulMessage('Siap bro, langsung aku siapin ya!', 'mahasiswa')).toBe(false);
     expect(isDisrespectfulMessage('Siap bro, langsung aku siapin ya!', 'datuak')).toBe(true);
+
+    // Seluruh balasan upset pada fallback 4 karakter menggunakan Bahasa Minangkabau
+    for (const arch of ['datuak', 'mahasiswa', 'adik_pelajar', 'sumando'] as const) {
+      expect(UPSET_NPC_REPLY[arch]).toMatch(/\b(ambo|kasa|baa|indak|elok|raso|kato|siko)\b/i);
+      expect(UPSET_NPC_REPLY[arch]).not.toMatch(/\b(dong|aku|ilfeel|begitu|tampaknya)\b/i);
+    }
   });
 
   it('dialogue fallback is valid for every archetype and kato combination', () => {

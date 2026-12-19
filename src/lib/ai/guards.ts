@@ -64,7 +64,9 @@ export const dialogueAiSchema = z.object({
     .string()
     .trim()
     .min(1)
-    .describe('Balasan pelanggan sesuai mood (jika mood=upset WAJIB tegas marah/tersinggung/kecewa berat!).'),
+    .describe(
+      'Balasan pelanggan WAJIB memakai Bahasa Minangkabau yang alami sesuai karakter & mood (jika mood=upset WAJIB tegas marah/tersinggung dalam Bahasa Minangkabau!).',
+    ),
   learningNote: z.string().trim().min(1),
   unlockLoreId: z.enum(LORE_IDS).nullable().catch(null),
 });
