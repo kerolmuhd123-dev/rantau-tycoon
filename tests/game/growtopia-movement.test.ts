@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildExitFromCashierPath,
+  buildToCashierPath,
+  CASHIER_QUEUE_SLOTS,
   createInitialPlayerState,
   EMPTY_GROWTOPIA_INPUT,
+  getCashierQueueSlot,
   GROWTOPIA_PHYSICS,
   GROWTOPIA_WORLD,
   isEditableElement,
@@ -175,6 +179,45 @@ describe('growtopia-movement (4-directional movement & E interactions)', () => {
     expect(pickDishToPickup(510, [], slots)).toBeNull();
     expect(pickDishToPickup(505, ['kakap', 'rendang'], slots)).toBe('rendang');
     expect(pickDishToPickup(660, ['rendang', 'kakap'], slots)).toBe('kakap');
+  });
+
+  it('keeps cashier queue slots clear of furniture colliders and builds valid payment routes', () => {
+    for (const slot of CASHIER_QUEUE_SLOTS) {
+      expect(slot.x).toBeGreaterThanOrEqual(GROWTOPIA_WORLD.minX);
+      expect(slot.x).toBeLessThanOrEqual(GROWTOPIA_WORLD.maxX);
+      expect(slot.y).toBeGreaterThanOrEqual(GROWTOPIA_WORLD.minY);
+      expect(slot.y).toBeLessThanOrEqual(GROWTOPIA_WORLD.maxY);
+      for (const collider of LAPAU_COLLIDERS) {
+        expect(overlapsCollider(slot.x, slot.y, collider), `slot (${slot.x},${slot.y}) overlaps ${collider.id}`).toBe(
+          false,
+        );
+      }
+    }
+
+    expect(getCashierQueueSlot(-2)).toEqual(CASHIER_QUEUE_SLOTS[0]);
+    expect(getCashierQueueSlot(99)).toEqual(CASHIER_QUEUE_SLOTS[CASHIER_QUEUE_SLOTS.length - 1]);
+
+    const toCashier = buildToCashierPath({ x: 395, y: 398 }, 0, 494);
+    expect(toCashier).toEqual([
+      { x: 395, y: 494 },
+      { x: CASHIER_QUEUE_SLOTS[0].x, y: 494 },
+      CASHIER_QUEUE_SLOTS[0],
+    ]);
+
+    const toDoor = buildExitFromCashierPath(CASHIER_QUEUE_SLOTS[0], { x: 488, y: 596 }, 494);
+    expect(toDoor).toEqual([
+      { x: CASHIER_QUEUE_SLOTS[0].x, y: 494 },
+      { x: 488, y: 494 },
+      { x: 488, y: 596 },
+    ]);
+
+    // Prioritas interaksi: bantu bayar kasir (priority 1) mengalahkan sapa staf (priority 3)
+    const nearCashier = { x: 245, y: 345, facing: -1 as const };
+    const picked = pickBestInteractable(nearCashier, [
+      { id: 'staff:kasir', kind: 'greet_staff', x: 276, y: 286, radius: 100, priority: 3, label: '[E] Sapa Uni Sari' },
+      { id: 'cashier:assist', kind: 'assist_cashier', x: 235, y: 335, radius: 120, priority: 1, label: '[E] Layani Kasir' },
+    ]);
+    expect(picked?.kind).toBe('assist_cashier');
   });
 
   it('binds E for interaction and keeps Space disabled in LapauScene', () => {

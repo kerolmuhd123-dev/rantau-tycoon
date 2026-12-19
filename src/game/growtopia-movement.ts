@@ -38,6 +38,7 @@ export type InteractableKind =
   | 'return_dish'
   | 'talk_customer'
   | 'pickup_dish'
+  | 'assist_cashier'
   | 'clear_plate'
   | 'inspect_etalase'
   | 'greet_staff'
@@ -137,6 +138,55 @@ function approach(current: number, target: number, maxDelta: number): number {
   if (current < target) return Math.min(current + maxDelta, target);
   if (current > target) return Math.max(current - maxDelta, target);
   return target;
+}
+
+export interface WalkPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Titik antrean pembayaran NPC di depan meja kasir & Uni Sari (`KASIR_POS = 276, 300`).
+ * Slot 0 berada tepat di depan meja kasir; slot berikutnya mengantre ke bawah di lorong kiri
+ * tanpa bertabrakan dengan meja kasir maupun meja makan kiri.
+ */
+export const CASHIER_QUEUE_SLOTS: readonly WalkPoint[] = [
+  { x: 205, y: 356 },
+  { x: 205, y: 406 },
+  { x: 205, y: 456 },
+];
+
+/** Posisi titik antre kasir untuk urutan ke-`slotIndex` (0 = paling depan). */
+export function getCashierQueueSlot(slotIndex: number): WalkPoint {
+  const clamped = Math.max(0, Math.min(Math.floor(slotIndex), CASHIER_QUEUE_SLOTS.length - 1));
+  return CASHIER_QUEUE_SLOTS[clamped];
+}
+
+/** Jalur berjalan pelanggan dari kursi meja makan menuju slot antrean kasir (bebas tembus meja). */
+export function buildToCashierPath(
+  from: WalkPoint,
+  slotIndex: number,
+  aisleY: number = 494,
+): WalkPoint[] {
+  const slot = getCashierQueueSlot(slotIndex);
+  return [
+    { x: from.x, y: aisleY },
+    { x: slot.x, y: aisleY },
+    slot,
+  ];
+}
+
+/** Jalur berjalan pelanggan dari kasir menuju pintu keluar Lapau. */
+export function buildExitFromCashierPath(
+  from: WalkPoint,
+  door: WalkPoint,
+  aisleY: number = 494,
+): WalkPoint[] {
+  return [
+    { x: from.x, y: aisleY },
+    { x: door.x, y: aisleY },
+    door,
+  ];
 }
 
 /** Mengembalikan `true` jika hitbox pijakan kaki karakter di `(x, y)` bertabrakan dengan `rect`. */

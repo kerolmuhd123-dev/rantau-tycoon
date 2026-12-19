@@ -32,6 +32,7 @@ import {
   type ServiceCustomer,
 } from '@/game/event-bus';
 import type { DishId, GamePhase, MoodType, UpgradeId } from '@/lib/types';
+import { DISHES } from '@/lib/constants';
 import { UPGRADE_CATALOG, UPGRADE_IDS } from '@/lib/upgrades';
 import { getHotspotHighlights, hotspotAt, type Rect } from '@/game/renovation-logic';
 import {
@@ -42,7 +43,11 @@ import {
 } from '@/game/upgrade-visuals';
 import { generateUpgradeTextures } from '@/game/upgrade-textures';
 import {
+  buildExitFromCashierPath,
+  buildToCashierPath,
+  CASHIER_QUEUE_SLOTS,
   createInitialPlayerState,
+  getCashierQueueSlot,
   GROWTOPIA_WORLD,
   isEditableElement,
   pickBestInteractable,
@@ -131,6 +136,8 @@ const DISH_SHORT_NAMES: Record<DishId, string> = {
 
 const DIRTY_PLATE_AUTO_CLEAR_MS = 8500;
 const PALUNG_PREP_DELAY_MS = 1250;
+/** Durasi transaksi otomatis di kasir (bisa dipercepat seketika bila Pemilik menekan `E`). */
+const CASHIER_PAY_MS = 950;
 
 const STAFF_GREETINGS: Record<'koki' | 'kasir' | 'palung', readonly string[]> = {
   koki: ['Randang lagi harum, Bos!', 'Kuali panas, lauk siap saji!', 'Bumbu pas, pelanggan pasti suko!'],
@@ -192,7 +199,7 @@ interface CharacterRig {
   bob?: Phaser.Tweens.Tween;
 }
 
-type CustomerStatus = 'arriving' | 'seated' | 'eating' | 'reacting' | 'leaving' | 'gone';
+type CustomerStatus = 'arriving' | 'seated' | 'eating' | 'reacting' | 'paying' | 'leaving' | 'gone';
 type DialogueStatus = 'none' | 'pending' | 'selected' | 'reacted';
 
 interface Seat extends SeatLayout {
@@ -212,6 +219,9 @@ interface CustomerActor {
   orderBubble?: Phaser.GameObjects.Container;
   orderBubbleBg?: Phaser.GameObjects.Rectangle;
   orderBubbleTween?: Phaser.Tweens.Tween;
+  payBubble?: Phaser.GameObjects.Container;
+  payBubbleTween?: Phaser.Tweens.Tween;
+  atCashierCounter?: boolean;
   dishOnTable?: Phaser.GameObjects.Image;
   reopenTimer?: Phaser.Time.TimerEvent;
 }
@@ -246,6 +256,10 @@ export class LapauScene extends Phaser.Scene {
   private actors = new Map<string, CustomerActor>();
   private queue: ServiceCustomer[] = [];
   private deliveryQueue: CustomerActor[] = [];
+  private cashierQueue: CustomerActor[] = [];
+  private cashierBusy = false;
+  private cashierPayingActor: CustomerActor | null = null;
+  private cashierFastForward: (() => void) | null = null;
   private serviceActive = false;
   /** Naik setiap antrean dibersihkan; alur async lama berhenti bila token berubah. */
   private serviceToken = 0;
@@ -328,6 +342,10 @@ export class LapauScene extends Phaser.Scene {
     this.actors = new Map();
     this.queue = [];
     this.deliveryQueue = [];
+    this.cashierQueue = [];
+    this.cashierBusy = false;
+    this.cashierPayingActor = null;
+    this.cashierFastForward = null;
     this.dirtyPlates = new Map();
     this.serviceActive = false;
     this.serviceToken += 1;
@@ -479,6 +497,10 @@ export class LapauScene extends Phaser.Scene {
     this.serviceActive = false;
     this.queue = [];
     this.deliveryQueue = [];
+    this.cashierQueue = [];
+    this.cashierBusy = false;
+    this.cashierPayingActor = null;
+    this.cashierFastForward = null;
     this.dirtyPlates.clear();
     this.staffGreetCooldown.clear();
     this.activeInteractable = null;
@@ -1435,7 +1457,7 @@ export class LapauScene extends Phaser.Scene {
   }
 
   private isDeparting(actor: CustomerActor): boolean {
-    return actor.status === 'leaving' || actor.status === 'gone';
+    return actor.status === 'paying' || actor.status === 'leaving' || actor.status === 'gone';
   }
 
   /** Palung membantu mengantar piring satu per satu bila belum keburu diantar oleh Pemilik. */
@@ -1524,8 +1546,8 @@ export class LapauScene extends Phaser.Scene {
       chew.stop();
       if (this.isStale(actor, token)) return;
       actor.rig.body.setScale(1);
-      this.floatCoin(actor.rig.container.x, actor.rig.container.y - 70);
-      void this.leave(actor);
+      // Setelah makan selesai, pelanggan berjalan ke kasir untuk membayar ke Uni Sari.
+      void this.goPayAndLeave(actor);
     });
   }
 
@@ -1564,7 +1586,7 @@ export class LapauScene extends Phaser.Scene {
   }
 
   private selectCustomer(actor: CustomerActor): void {
-    if (actor.dialogue !== 'pending' || actor.status === 'leaving' || actor.status === 'gone') return;
+    if (actor.dialogue !== 'pending' || this.isDeparting(actor)) return;
     actor.dialogue = 'selected';
     this.hideBang(actor);
 
@@ -1585,7 +1607,7 @@ export class LapauScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   private handleNpcReact({ customerId, mood, cashDelta, repDelta }: GameCommandMap['npc:react']): void {
     const actor = this.actors.get(customerId);
-    const alive = actor !== undefined && actor.status !== 'gone' && actor.status !== 'leaving';
+    const alive = actor !== undefined && !this.isDeparting(actor);
     const anchor: Point = alive
       ? { x: actor.rig.container.x, y: actor.rig.container.y - 72 }
       : { x: WIDTH / 2, y: 230 };
@@ -1617,7 +1639,12 @@ export class LapauScene extends Phaser.Scene {
     const token = this.serviceToken;
     this.time.delayedCall(REACT_LINGER_MS, () => {
       if (this.isStale(actor, token)) return;
-      void this.leave(actor);
+      // Jika pelanggan kecewa & belum sempat makan, langsung keluar; selain itu bayar dulu di kasir.
+      if (mood === 'upset' && !actor.served) {
+        void this.leave(actor);
+      } else {
+        void this.goPayAndLeave(actor);
+      }
     });
   }
 
@@ -1693,15 +1720,238 @@ export class LapauScene extends Phaser.Scene {
   }
 
   // -------------------------------------------------------------------------
-  // Pulang, selesai layanan & pembersihan
+  // Pembayaran di Kasir (Uni Sari) & Pulang ke Pintu Keluar
   // -------------------------------------------------------------------------
+  private showPayBubble(actor: CustomerActor): void {
+    this.hidePayBubble(actor);
+    const bg = this.add.rectangle(0, 0, 32, 26, 0xfdf8ec, 0.96).setStrokeStyle(2, 0xc89b3c, 1);
+    const coin = this.add.image(0, 0, FX_TEXTURE_KEYS.coin).setScale(1.1);
+    const bubble = this.add.container(0, -76, [bg, coin]).setScale(0);
+    actor.rig.container.add(bubble);
+
+    this.tweens.add({ targets: bubble, scale: 1, duration: 200, ease: 'Back.easeOut' });
+    const bob = this.tweens.add({
+      targets: bubble,
+      y: -81,
+      duration: 520,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    actor.payBubble = bubble;
+    actor.payBubbleTween = bob;
+  }
+
+  private hidePayBubble(actor: CustomerActor): void {
+    actor.payBubbleTween?.stop();
+    actor.payBubbleTween = undefined;
+    if (actor.payBubble) {
+      this.tweens.killTweensOf(actor.payBubble);
+      actor.payBubble.destroy();
+      actor.payBubble = undefined;
+    }
+  }
+
+  /** Pelanggan beranjak dari meja menuju antrean kasir untuk membayar sebelum pulang. */
+  private async goPayAndLeave(actor: CustomerActor): Promise<void> {
+    if (this.isDeparting(actor)) return;
+    actor.status = 'paying';
+    actor.atCashierCounter = false;
+    actor.reopenTimer?.remove(false);
+    this.hideBang(actor);
+    this.hideOrderBubble(actor);
+    this.deliveryQueue = this.deliveryQueue.filter((queued) => queued !== actor);
+
+    const dish = actor.dishOnTable;
+    actor.dishOnTable = undefined;
+    if (dish) {
+      this.placeDirtyPlate(actor.seat, dish);
+    }
+
+    // Bebaskan kursi segera agar pelanggan berikutnya dapat masuk selagi yang ini mengantre bayar.
+    if (actor.seat.occupant === actor) actor.seat.occupant = null;
+    this.fillSeats();
+
+    this.showPayBubble(actor);
+    this.cashierQueue.push(actor);
+    const slotIndex = this.cashierQueue.indexOf(actor);
+
+    const token = this.serviceToken;
+    const path = buildToCashierPath(actor.seat.feet, slotIndex, AISLE_Y);
+    await this.walk(actor.rig, path);
+    if (this.isStale(actor, token)) return;
+
+    actor.rig.body.setFlipX(false);
+    actor.atCashierCounter = true;
+    void this.processCashierQueue();
+  }
+
+  /** Memproses antrean pembayaran NPC di meja kasir (Uni Sari) satu per satu. */
+  private async processCashierQueue(): Promise<void> {
+    if (this.cashierBusy) return;
+    const head = this.cashierQueue[0];
+    if (!head || !head.atCashierCounter) return;
+
+    this.cashierBusy = true;
+    const token = this.serviceToken;
+
+    for (;;) {
+      const actor = this.cashierQueue[0];
+      if (!actor) break;
+      if (actor.status === 'gone') {
+        this.cashierQueue.shift();
+        continue;
+      }
+      if (!actor.atCashierCounter) break;
+
+      // Pastikan pelanggan paling depan melangkah tepat ke posisi depan kasir (Slot 0).
+      const paySpot = CASHIER_QUEUE_SLOTS[0];
+      const dist = Phaser.Math.Distance.Between(
+        actor.rig.container.x,
+        actor.rig.container.y,
+        paySpot.x,
+        paySpot.y,
+      );
+      if (dist > 4) {
+        await this.walk(actor.rig, [paySpot]);
+        if (this.isStale(actor, token)) {
+          if (token !== this.serviceToken) return;
+          this.cashierQueue.shift();
+          continue;
+        }
+      }
+
+      // Pelanggan & Uni Sari saling berhadapan saat transaksi di kasir.
+      actor.rig.body.setFlipX(false);
+      this.kasirRig?.body.setFlipX(true);
+      this.cashierPayingActor = actor;
+
+      // Animasi koin diserahkan pelanggan ke meja kasir Uni Sari.
+      this.animateCoinToCashier(actor.rig.container.x + 14, actor.rig.container.y - 34);
+
+      const assisted = await this.waitForCashierCheckout(CASHIER_PAY_MS);
+      if (token !== this.serviceToken) return;
+
+      this.cashierPayingActor = null;
+      this.cashierFastForward = null;
+      this.hidePayBubble(actor);
+
+      // Reaksi Uni Sari mencatat & menerima bayaran + teks nominal menu (visual dari konstanta DISHES).
+      if (this.kasirRig?.body.active) {
+        this.tweens.add({
+          targets: this.kasirRig.body,
+          y: -7,
+          duration: 120,
+          yoyo: true,
+          ease: 'Quad.easeOut',
+        });
+      }
+
+      const menuPrice = DISHES[actor.data.dishId]?.price ?? 22_000;
+      const cashierX = KASIR_POS.x - 28;
+      const cashierY = KASIR_POS.y - 62;
+      this.floatCoin(cashierX, cashierY);
+      this.showToast(
+        cashierX,
+        cashierY - 14,
+        `Bayar Rp ${rupiahFormatter.format(menuPrice)}`,
+        '#FDE68A',
+      );
+      if (assisted) {
+        this.showToast(cashierX, cashierY - 34, 'Lunas Cepat! ✨', '#BBF7D0');
+      }
+      this.showEmote({ x: actor.rig.container.x, y: actor.rig.container.y - 72 }, 'happy');
+
+      this.cashierQueue.shift();
+      this.nudgeRemainingCashierQueue(token);
+      void this.exitFromCashier(actor, token);
+
+      await this.wait(260);
+      if (token !== this.serviceToken) return;
+    }
+
+    if (this.kasirRig?.body.active) this.kasirRig.body.setFlipX(false);
+    this.cashierPayingActor = null;
+    this.cashierFastForward = null;
+    this.cashierBusy = false;
+  }
+
+  private waitForCashierCheckout(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (assisted: boolean) => {
+        if (settled) return;
+        settled = true;
+        timer.remove(false);
+        this.cashierFastForward = null;
+        resolve(assisted);
+      };
+      const timer = this.time.delayedCall(ms, () => finish(false));
+      this.cashierFastForward = () => finish(true);
+    });
+  }
+
+  private animateCoinToCashier(fromX: number, fromY: number): void {
+    const coin = this.add
+      .image(fromX, fromY, FX_TEXTURE_KEYS.coin)
+      .setDepth(DEPTH.ui + 1)
+      .setScale(1.25);
+    this.tweens.add({
+      targets: coin,
+      x: KASIR_POS.x - 22,
+      y: KASIR_POS.y - 34,
+      scale: 0.9,
+      duration: 340,
+      ease: 'Quad.easeInOut',
+      onComplete: () => coin.destroy(),
+    });
+  }
+
+  /** Maju perlahan untuk pelanggan di antrean kasir urutan ke-2 dst. */
+  private nudgeRemainingCashierQueue(token: number): void {
+    for (let i = 1; i < this.cashierQueue.length; i += 1) {
+      const queued = this.cashierQueue[i];
+      if (!queued || !queued.atCashierCounter || queued.status === 'gone') continue;
+      const targetSlot = getCashierQueueSlot(i);
+      const dist = Phaser.Math.Distance.Between(
+        queued.rig.container.x,
+        queued.rig.container.y,
+        targetSlot.x,
+        targetSlot.y,
+      );
+      if (dist <= 4) continue;
+      queued.atCashierCounter = false;
+      void this.walk(queued.rig, [targetSlot]).then(() => {
+        if (this.isStale(queued, token)) return;
+        queued.rig.body.setFlipX(false);
+        queued.atCashierCounter = true;
+        void this.processCashierQueue();
+      });
+    }
+  }
+
+  private async exitFromCashier(actor: CustomerActor, token: number): Promise<void> {
+    if (actor.status === 'leaving' || actor.status === 'gone') return;
+    actor.status = 'leaving';
+    const start: Point = { x: actor.rig.container.x, y: actor.rig.container.y };
+    await this.walk(actor.rig, buildExitFromCashierPath(start, DOOR, AISLE_Y));
+    if (token !== this.serviceToken) return;
+
+    this.destroyActor(actor);
+    this.actors.delete(actor.data.id);
+    this.checkServiceComplete();
+  }
+
   private async leave(actor: CustomerActor): Promise<void> {
     if (actor.status === 'leaving' || actor.status === 'gone') return;
     actor.status = 'leaving';
     actor.reopenTimer?.remove(false);
     this.hideBang(actor);
     this.hideOrderBubble(actor);
+    this.hidePayBubble(actor);
     this.deliveryQueue = this.deliveryQueue.filter((queued) => queued !== actor);
+    this.cashierQueue = this.cashierQueue.filter((queued) => queued !== actor);
 
     const dish = actor.dishOnTable;
     actor.dishOnTable = undefined;
@@ -1739,6 +1989,7 @@ export class LapauScene extends Phaser.Scene {
     actor.reopenTimer?.remove(false);
     actor.bangTween?.stop();
     this.hideOrderBubble(actor);
+    this.hidePayBubble(actor);
     if (actor.bang) {
       this.tweens.killTweensOf(actor.bang);
       actor.bang.destroy();
@@ -1759,11 +2010,16 @@ export class LapauScene extends Phaser.Scene {
     this.serviceActive = false;
     this.queue = [];
     this.deliveryQueue = [];
+    this.cashierQueue = [];
+    this.cashierBusy = false;
+    this.cashierPayingActor = null;
+    this.cashierFastForward = null;
     for (const actor of this.actors.values()) this.destroyActor(actor);
     this.actors.clear();
     for (const seat of this.seats) seat.occupant = null;
     this.clearAllDirtyPlates();
     this.setPlayerCarriedDish(null);
+    if (this.kasirRig?.body.active) this.kasirRig.body.setFlipX(false);
 
     if (this.palung?.container.active) {
       this.tweens.killTweensOf(this.palung.container);
@@ -2433,6 +2689,19 @@ export class LapauScene extends Phaser.Scene {
       });
     }
 
+    // 3b. Bantu proses pembayaran pelanggan yang sedang di depan meja kasir
+    if (this.cashierPayingActor !== null && this.cashierFastForward !== null) {
+      list.push({
+        id: 'cashier:assist',
+        kind: 'assist_cashier',
+        x: 235,
+        y: 335,
+        radius: 120,
+        priority: 1,
+        label: '[E] Layani Kasir',
+      });
+    }
+
     // 4. Etalase kaca: ambil lauk pesanan yang menunggu, atau rapikan etalase saat senggang
     const waitingDishes: DishId[] = [];
     for (const actor of this.actors.values()) {
@@ -2577,6 +2846,13 @@ export class LapauScene extends Phaser.Scene {
       case 'talk_customer':
         if (target.actor) {
           this.selectCustomer(target.actor);
+        }
+        break;
+
+      case 'assist_cashier':
+        if (this.cashierFastForward) {
+          this.playSfx(AUDIO_KEYS.chime, 0.4);
+          this.cashierFastForward();
         }
         break;
 
