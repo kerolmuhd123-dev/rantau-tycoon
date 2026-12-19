@@ -134,6 +134,11 @@ describe('Lobby', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Cepat$/i }));
     expect(useSettingsStore.getState().animationSpeed).toBe('cepat');
+    expect(screen.getByText(/Intro Masuk Lapau/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Singkat$/i }));
+    expect(useSettingsStore.getState().introMode).toBe('singkat');
+    fireEvent.click(screen.getByRole('button', { name: /^Mati$/i }));
+    expect(useSettingsStore.getState().introMode).toBe('mati');
     expect(screen.queryByText(/Tombol Gerak/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /WASD/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Panah/i })).toBeNull();

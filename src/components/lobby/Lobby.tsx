@@ -34,7 +34,7 @@ import {
 } from '@/components/ui/dialog';
 import { Slider } from '@/components/ui/slider';
 import { MODE_CONFIG, TOTAL_DAYS } from '@/lib/constants';
-import { useSettingsStore, type AnimationSpeed } from '@/lib/settings';
+import { useSettingsStore, type AnimationSpeed, type IntroMode } from '@/lib/settings';
 import type { GameMode } from '@/lib/types';
 
 export interface SavedGamePreview {
@@ -131,6 +131,8 @@ export function Lobby({
   const setMusicVolume = useSettingsStore((s) => s.setMusicVolume);
   const setSfxVolume = useSettingsStore((s) => s.setSfxVolume);
   const setAnimationSpeed = useSettingsStore((s) => s.setAnimationSpeed);
+  const introMode = useSettingsStore((s) => s.introMode);
+  const setIntroMode = useSettingsStore((s) => s.setIntroMode);
 
   const closeDialog = (open: boolean) => {
     if (!open) setDialog(null);
@@ -354,6 +356,17 @@ export function Lobby({
               onChange={setAnimationSpeed}
             />
 
+            <OptionRow<IntroMode>
+              label="Intro Masuk Lapau"
+              value={introMode}
+              options={[
+                { value: 'penuh', label: 'Penuh' },
+                { value: 'singkat', label: 'Singkat' },
+                { value: 'mati', label: 'Mati' },
+              ]}
+              onChange={setIntroMode}
+            />
+
             <div className="rounded-xl border border-[#8B1E1E]/25 bg-[#8B1E1E]/[0.04] p-3">
               <p className="text-sm font-semibold text-[#8B1E1E]">Zona Bahaya</p>
               <p className="mb-2 text-xs text-[#57534E]">
@@ -470,7 +483,11 @@ function OptionRow<T extends string>({ label, value, options, onChange }: Option
   return (
     <div className="space-y-2">
       <p className="text-sm font-semibold">{label}</p>
-      <div role="group" aria-label={label} className="grid grid-cols-2 gap-2">
+      <div
+        role="group"
+        aria-label={label}
+        className={options.length === 3 ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2'}
+      >
         {options.map((option) => {
           const active = option.value === value;
           return (
