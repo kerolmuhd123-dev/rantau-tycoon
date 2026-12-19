@@ -52,9 +52,9 @@ export type MoodType = 'happy' | 'neutral' | 'upset';
 Semua endpoint menerima `Content-Type: application/json`, memvalidasi input & output memakai **Zod**, menjalankan Gemini Flash (`process.env.GEMINI_MODEL || 'gemini-2.5-flash'`) dengan **timeout `10_000 ms`**, dan pada kegagalan/429/timeout mengembalikan HTTP `200` dengan fallback valid bertanda `isFallback: true`.
 
 ### 3.1 `POST /api/ai/dialogue`
-Menilai dialog bebas pemain terhadap *Kato Nan Ampek* & literasi kuliner/adat Minang (single-turn).
+Menilai dialog bebas pemain terhadap *Kato Nan Ampek* & literasi kuliner/adat Minang (single-turn, **evaluasi berbasis isi pesan / *content-first***).
 
-**Request JSON (`openingLine`, `scenarioId`, dan `targetLoreId` diambil langsung dari `data/scenarios.json`):**
+**Request JSON (`openingLine` berasal dari prefetch dinamis `/api/ai/dialogue-opening` atau fallback `data/scenarios.json`):**
 ```json
 {
   "round": 1,
@@ -85,7 +85,61 @@ Menilai dialog bebas pemain terhadap *Kato Nan Ampek* & literasi kuliner/adat Mi
   "unlockLoreId": "lore-rendang"
 }
 ```
-**Bounds:** `katoGrade`: `'tepat' | 'kurang_tepat' | 'keliru'`, `culturalScore`: `0..100`, `reputationDelta`: `-10..15`, `bonusTipRp`: `0..150_000`. Jika `katoGrade !== 'keliru'`, `unlockLoreId` divalidasi harus berada dalam daftar 12 ID valid `data/minang-lore.json` (default ke `targetLoreId` bila belum terbuka).
+**Bounds & Aturan Evaluasi *Content-First*:** `katoGrade`: `'tepat' | 'kurang_tepat' | 'keliru'`, `culturalScore`: `0..100`, `reputationDelta`: `-10..15`, `bonusTipRp`: `0..150_000`.
+- `npcReply` menggunakan **Bahasa Minangkabau** yang alami sesuai karakter & emosi; `learningNote` menggunakan **Bahasa Indonesia** yang jelas dan edukatif.
+- Skema internal model menilai `playerTone` (`sopan | datar | kasar_atau_tidak_sopan`) & `toneReason` sebelum menulis `npcReply` (kedua field internal ini tidak dikembalikan ke klien).
+- Isi teks pemain menjadi penentu utama: pesan kasar, ketus, meremehkan, atau sapaan tidak pantas kepada tokoh dituakan (`datuak`/`sumando`) wajib terkunci konsisten menjadi `katoGrade: 'keliru'`, `mood: 'upset'`, `reputationDelta <= -6`, `bonusTipRp: 0`, dan `unlockLoreId: null` — baik pada live AI maupun *Mode Cadangan* — **meskipun tombol label Kato yang dipilih benar**.
+- Jika `katoGrade !== 'keliru'`, `unlockLoreId` divalidasi harus berada dalam daftar 12 ID valid `data/minang-lore.json` (default ke `targetLoreId` bila belum terbuka).
+
+### 3.1b `POST /api/ai/dialogue-opening`
+Menghasilkan **batch sapaan pembuka dinamis berbahasa Minangkabau** (di-prefetch di latar belakang begitu pemain menekan **"Buka Lapau!"**) untuk 1–2 pelanggan spesial pada babak berjalan agar dialog keempat karakter selalu bervariasi dan menyatu dengan kondisi lapau terkini.
+
+**Request JSON:**
+```json
+{
+  "round": 1,
+  "day": 0,
+  "cash": 15000000,
+  "reputation": 58,
+  "teamMorale": 80,
+  "crowdMultiplier": 1.18,
+  "highestPriceIngredient": "cabai",
+  "highestWasteDish": "kakap",
+  "unlockedLoreIds": [],
+  "pastOpeningTopics": ["datuak-rendang-empat-unsur"],
+  "customers": [
+    {
+      "customerId": "r1-sp-1-scn-datuak-rendang",
+      "archetype": "datuak",
+      "expectedKatoStyle": "mandaki",
+      "dishId": "rendang",
+      "targetLoreId": "lore-rendang",
+      "fallbackScenarioId": "scn-datuak-rendang"
+    }
+  ]
+}
+```
+
+**Response JSON (HTTP 200 — Zod validated):**
+```json
+{
+  "isFallback": false,
+  "openings": [
+    {
+      "customerId": "r1-sp-1-scn-datuak-rendang",
+      "openingLine": "Salamaik siang, Nak. Rami bana lapau ko hari gajian, padahal harago lado sadang malonjak. Baa caro anak mudo manjago marwah randang?",
+      "contextHint": "Datuak menanyakan keteguhan menjaga mutu rendang saat harga cabai melonjak (Kato Mandaki).",
+      "quickReplies": [
+        "Salamaik siang, Datuak. Walau lado maha, kami tatap manjago takaran rempah jo santan supayo raso randang indak barubah.",
+        "Siang Pak, kami usahakan bumbunya tetap pas meski cabai mahal.",
+        "Ribet amat Pak, yang penting laku aja lah."
+      ],
+      "topicTag": "datuak-cabai-mahal-mutu-randang"
+    }
+  ]
+}
+```
+**Bounds & Fallback:** `customers.length`: `1..4`, `quickReplies.length === 3` (indeks 0 santun/tepat, indeks 1 netral, indeks 2 keliru/ketus; diacak *Fisher-Yates* di UI), `openingLine` dalam Bahasa Minangkabau alami, `contextHint` dalam Bahasa Indonesia, `pastOpeningTopics` dibatasi 12 tema terakhir untuk anti-pengulangan. Jika Gemini gagal/429/timeout `10_000 ms`, endpoint tetap mengembalikan HTTP `200` dengan `isFallback: true` memakai skenario cadangan dari `data/scenarios.json`.
 
 ### 3.2 `POST /api/ai/event`
 Menghasilkan 1 peristiwa dinamis & dilema khas perantauan/kongsi di Fase Sore.
