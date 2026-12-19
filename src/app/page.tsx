@@ -3,20 +3,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   MessageSquareHeart,
+  Paintbrush,
   Sparkles,
   UtensilsCrossed,
 } from 'lucide-react';
 import scenariosData from '../../data/scenarios.json';
 import { TopHud } from '@/components/hud/TopHud';
 import { TamboDrawer } from '@/components/lore/TamboDrawer';
+import { Lobby, type SavedGamePreview } from '@/components/lobby/Lobby';
 import { DialogueModal } from '@/components/phases/DialogueModal';
 import { EveningEventModal } from '@/components/phases/EveningEventModal';
 import { MorningModal } from '@/components/phases/MorningModal';
 import { SettlementModal } from '@/components/phases/SettlementModal';
-import { TitleScreen, type SavedGamePreview } from '@/components/phases/TitleScreen';
+import { UpgradeSheet } from '@/components/shop/UpgradeSheet';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -32,6 +35,7 @@ import {
   DISH_IDS,
   INITIAL_EMPLOYEES,
   KATO_BY_ARCHETYPE,
+  MAX_PORTIONS_PER_DISH,
 } from '@/lib/constants';
 import {
   calculateDishHpp,
@@ -42,7 +46,15 @@ import {
 } from '@/lib/game-engine';
 import { calculateMatoSettlement } from '@/lib/mato-calc';
 import { dialogueOpeningResponseSchema } from '@/lib/schemas';
+import { ANIMATION_TIME_SCALE, useSettingsStore } from '@/lib/settings';
 import { useGameStore } from '@/lib/store';
+import {
+  UPGRADE_CATALOG,
+  getDisplayedLevel,
+  getDisplayedUpgrades,
+  getUpgradeEffects,
+  isDecorAvailable,
+} from '@/lib/upgrades';
 import type {
   CustomerArchetype,
   DialogueOpeningRequest,
@@ -54,7 +66,14 @@ import type {
   GeneratedDialogueOpening,
   IngredientPriceMap,
   LoreId,
+  UpgradeId,
+  UpgradeVisualLevel,
 } from '@/lib/types';
+
+/** Format Rupiah penuh untuk bilah Tata & Dekor Lapau (angka dari store, deterministik). */
+function formatRupiahShort(amount: number): string {
+  return `Rp ${new Intl.NumberFormat('id-ID').format(Math.round(amount))}`;
+}
 
 /** Kanvas Phaser 3 dimuat client-only tanpa SSR (anti `window is not defined`). */
 const PhaserContainer = dynamic(
@@ -202,6 +221,11 @@ export default function HomePage() {
   const settlement = useGameStore((s) => s.settlement);
   const evaluation = useGameStore((s) => s.evaluation);
   const gameOverReason = useGameStore((s) => s.gameOverReason);
+  const ownedUpgrades = useGameStore((s) => s.ownedUpgrades);
+  const equippedUpgrades = useGameStore((s) => s.equippedUpgrades);
+  const totalUpgradeCost = useGameStore((s) => s.totalUpgradeCost);
+  const buyUpgrade = useGameStore((s) => s.buyUpgrade);
+  const setEquippedUpgrade = useGameStore((s) => s.setEquippedUpgrade);
   const bestNetProfit = useGameStore((s) => s.bestNetProfit);
 
   const startNewGame = useGameStore((s) => s.startNewGame);
@@ -215,7 +239,12 @@ export default function HomePage() {
   const hydrateFromStorage = useGameStore((s) => s.hydrateFromStorage);
   const resetGame = useGameStore((s) => s.resetGame);
 
-  const [showTitle, setShowTitle] = useState(true);
+  const musicVolume = useSettingsStore((s) => s.musicVolume);
+  const sfxVolume = useSettingsStore((s) => s.sfxVolume);
+  const animationSpeed = useSettingsStore((s) => s.animationSpeed);
+  const hydrateSettings = useSettingsStore((s) => s.hydrateSettings);
+
+  const [screen, setScreen] = useState<'lobby' | 'decor' | 'game'>('lobby');
   const [tamboOpen, setTamboOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [sceneReady, setSceneReady] = useState(false);
@@ -228,6 +257,11 @@ export default function HomePage() {
     Record<string, { opening: GeneratedDialogueOpening; isFallback: boolean }>
   >({});
   const [openingsLoading, setOpeningsLoading] = useState(false);
+  const [renoSheetItem, setRenoSheetItem] = useState<UpgradeId | null>(null);
+  const [renoFocus, setRenoFocus] = useState<UpgradeId | null>(null);
+  const [sceneEpoch, setSceneEpoch] = useState(0);
+  const renovationSentRef = useRef(false);
+  const styleSwapOnlyRef = useRef(false);
 
   const usedScenarioIdsRef = useRef<Set<string>>(new Set());
   const pastOpeningTopicsRef = useRef<string[]>([]);
@@ -242,7 +276,7 @@ export default function HomePage() {
   }, []);
 
   /**
-   * Prefetch batch (Opsi A): 1 panggilan POST /api/ai/dialogue-opening untuk semua
+   * Prefetch batch: 1 panggilan POST /api/ai/dialogue-opening untuk semua
    * pelanggan spesial di babak ini, sambil sprite pelanggan berjalan masuk di Phaser.
    */
   const prefetchNoonOpenings = useCallback(
@@ -342,10 +376,16 @@ export default function HomePage() {
     hydrateFromStorage();
   }, [hydrateFromStorage]);
 
-  // Dengarkan 3 Signal dari Phaser (scene:ready, customer:select, service:complete).
+  // Pulihkan Pengaturan lobby (volume, kecepatan animasi).
+  useEffect(() => {
+    hydrateSettings();
+  }, [hydrateSettings]);
+
+  // Dengarkan Signal dari Phaser (scene:ready, customer:select, service:complete).
   useEffect(() => {
     const offReady = gameEventBus.on('scene:ready', () => {
       setSceneReady(true);
+      setSceneEpoch((n) => n + 1);
     });
     const offSelect = gameEventBus.on('customer:select', (payload) => {
       setActiveCustomer(payload);
@@ -365,28 +405,53 @@ export default function HomePage() {
     gameEventBus.emit('audio:mute', { muted });
   }, [muted]);
 
-  // Sinkronkan fase & hari ke pencahayaan LapauScene.
+  // Sinkronkan volume & kecepatan animasi dari Pengaturan ke Phaser.
   useEffect(() => {
-    const activePhase = showTitle ? 'title' : phase;
-    gameEventBus.emit('phase:change', { phase: activePhase, day });
-  }, [showTitle, phase, day]);
+    gameEventBus.emit('audio:volume', { music: musicVolume, sfx: sfxVolume });
+  }, [musicVolume, sfxVolume]);
 
-  // Sinkronkan etalase 5 lauk ke LapauScene saat permainan aktif.
   useEffect(() => {
-    if (showTitle) return;
+    gameEventBus.emit('anim:speed', { timeScale: ANIMATION_TIME_SCALE[animationSpeed] });
+  }, [animationSpeed]);
+
+  const displayedUpgrades = useMemo(
+    () => getDisplayedUpgrades(ownedUpgrades, equippedUpgrades),
+    [ownedUpgrades, equippedUpgrades],
+  );
+
+  // Sinkronkan fase & hari ke pencahayaan LapauScene (Tata & Dekor memakai terang siang netral).
+  useEffect(() => {
+    const activePhase = screen === 'lobby' ? 'title' : screen === 'decor' ? 'noon' : phase;
+    gameEventBus.emit('phase:change', { phase: activePhase, day });
+  }, [screen, phase, day]);
+
+  // Sinkronkan etalase 5 lauk ke LapauScene saat permainan/dekor aktif.
+  useEffect(() => {
+    if (screen === 'lobby') return;
     gameEventBus.emit('etalase:update', {
       dishes: DISH_IDS.map((id) => ({ id, portions: dailyPlan[id] ?? 0 })),
     });
-  }, [showTitle, dailyPlan]);
+  }, [screen, dailyPlan]);
+
+  // Sinkronkan wujud perabot terpasang ke LapauScene.
+  useEffect(() => {
+    const silent = styleSwapOnlyRef.current;
+    styleSwapOnlyRef.current = false;
+    gameEventBus.emit('upgrades:update', {
+      owned: { ...ownedUpgrades },
+      displayed: { ...displayedUpgrades },
+      silent,
+    });
+  }, [ownedUpgrades, displayedUpgrades]);
 
   // Luncurkan antrean pelanggan Fase Siang setelah LapauScene siap.
   useEffect(() => {
-    if (showTitle || phase !== 'noon' || !sceneReady || serviceWave.length === 0) return;
+    if (screen !== 'game' || phase !== 'noon' || !sceneReady || serviceWave.length === 0) return;
     const waveKey = `${mode}-${round}-${day}`;
     if (dispatchedWaveKeyRef.current === waveKey) return;
     dispatchedWaveKeyRef.current = waveKey;
     gameEventBus.emit('service:start', { customers: serviceWave });
-  }, [showTitle, phase, sceneReady, serviceWave, mode, round, day]);
+  }, [screen, phase, sceneReady, serviceWave, mode, round, day]);
 
   const hasContinuableSave = phase !== 'title';
 
@@ -418,9 +483,81 @@ export default function HomePage() {
       totalIngredientCost,
       totalFixedOpsCost,
       totalOtherNetRp,
+      totalUpgradeCost,
       employees,
     }),
-    [totalSalesRevenue, totalIngredientCost, totalFixedOpsCost, totalOtherNetRp, employees],
+    [totalSalesRevenue, totalIngredientCost, totalFixedOpsCost, totalOtherNetRp, totalUpgradeCost, employees],
+  );
+
+  // Akses renovasi/dekor melalui tombol "Tata & Dekor Lapau" di Lobby.
+  const canDecorate = isDecorAvailable(phase);
+  const decorOpen = screen === 'decor' && canDecorate;
+  const portionCapBonus = useMemo(() => getUpgradeEffects(ownedUpgrades).portionCapBonus, [ownedUpgrades]);
+
+  // Lapau masuk Mode Tata & Dekor saat dibuka dari Lobby (klik/ketuk perabot untuk upgrade/ganti tampilan).
+  useEffect(() => {
+    if (decorOpen && sceneReady) {
+      const s = useGameStore.getState();
+      gameEventBus.emit('renovation:start', {
+        round: s.round,
+        nextRound: s.round,
+        owned: { ...s.ownedUpgrades },
+        displayed: getDisplayedUpgrades(s.ownedUpgrades, s.equippedUpgrades),
+        title: 'TATA & DEKOR LAPAU',
+      });
+      renovationSentRef.current = true;
+    } else if (!decorOpen && renovationSentRef.current) {
+      gameEventBus.emit('renovation:end', {});
+      renovationSentRef.current = false;
+    }
+  }, [decorOpen, sceneReady, sceneEpoch]);
+
+  useEffect(() => {
+    const offInteract = gameEventBus.on('renovation:interact', ({ upgradeId }) => setRenoSheetItem(upgradeId));
+    const offFocus = gameEventBus.on('renovation:focus', ({ upgradeId }) => setRenoFocus(upgradeId));
+    return () => {
+      offInteract();
+      offFocus();
+    };
+  }, []);
+
+  // Sinkronkan status panel perabot ke Phaser (untuk melepas sorotan pilihan saat panel ditutup).
+  useEffect(() => {
+    gameEventBus.emit('renovation:sheet', { open: renoSheetItem !== null });
+  }, [renoSheetItem]);
+
+  const handleBuyUpgrade = useCallback(
+    (id: UpgradeId) => {
+      styleSwapOnlyRef.current = false;
+      buyUpgrade(id);
+    },
+    [buyUpgrade],
+  );
+
+  const handleSelectVisual = useCallback(
+    (id: UpgradeId, level: UpgradeVisualLevel) => {
+      styleSwapOnlyRef.current = true;
+      setEquippedUpgrade(id, level);
+    },
+    [setEquippedUpgrade],
+  );
+
+  const handleOpenDecor = useCallback(() => {
+    if (!isDecorAvailable(useGameStore.getState().phase)) return;
+    dispatchedWaveKeyRef.current = null;
+    clearPrefetchedOpenings();
+    setActiveCustomer(null);
+    setRenoSheetItem(null);
+    setRenoFocus(null);
+    setTamboOpen(false);
+    setSceneReady(false);
+    setScreen('decor');
+  }, [clearPrefetchedOpenings]);
+
+  const validatePlanWithUpgrades = useCallback(
+    (portions: Record<DishId, number>, prices: IngredientPriceMap, currentCash: number) =>
+      validateDailyPlan(portions, prices, currentCash, portionCapBonus),
+    [portionCapBonus],
   );
 
   const lastRoundSummary =
@@ -442,9 +579,11 @@ export default function HomePage() {
       setActiveCustomer(null);
       setServiceCompleted(false);
       setSceneReady(false);
+      setRenoSheetItem(null);
+      setRenoFocus(null);
       setTamboOpen(false);
       startNewGame(selectedMode);
-      setShowTitle(false);
+      setScreen('game');
     },
     [clearPrefetchedOpenings, startNewGame],
   );
@@ -456,8 +595,10 @@ export default function HomePage() {
     setActiveCustomer(null);
     setCompletedCustomerIds([]);
     setServiceCompleted(false);
-    setSceneReady(false);
+    setRenoSheetItem(null);
+    setRenoFocus(null);
     setTamboOpen(false);
+    if (screen === 'lobby') setSceneReady(false);
     if (s.phase === 'noon') {
       const wave = buildNoonCustomerWave({
         mode: s.mode,
@@ -476,16 +617,18 @@ export default function HomePage() {
     } else {
       setServiceWave([]);
     }
-    setShowTitle(false);
-  }, [clearPrefetchedOpenings, prefetchNoonOpenings]);
+    setScreen('game');
+  }, [clearPrefetchedOpenings, prefetchNoonOpenings, screen]);
 
   const handleReturnTitle = useCallback(() => {
     dispatchedWaveKeyRef.current = null;
     clearPrefetchedOpenings();
     setActiveCustomer(null);
+    setRenoSheetItem(null);
+    setRenoFocus(null);
     setSceneReady(false);
     setTamboOpen(false);
-    setShowTitle(true);
+    setScreen('lobby');
   }, [clearPrefetchedOpenings]);
 
   const handleMorningSubmit = useCallback(
@@ -573,26 +716,53 @@ export default function HomePage() {
     setActiveCustomer(null);
     setServiceCompleted(false);
     setSceneReady(false);
+    setRenoSheetItem(null);
+    setRenoFocus(null);
     setTamboOpen(false);
     resetGame();
-    setShowTitle(true);
+    setScreen('lobby');
   }, [clearPrefetchedOpenings, resetGame]);
 
-  if (showTitle) {
+  /** Hapus save dari Pengaturan lobby: tetap di lobby, rekor & pengaturan tidak ikut terhapus. */
+  const handleResetSave = useCallback(() => {
+    usedScenarioIdsRef.current.clear();
+    pastOpeningTopicsRef.current = [];
+    dispatchedWaveKeyRef.current = null;
+    clearPrefetchedOpenings();
+    setPreviousPrices(undefined);
+    setServiceWave([]);
+    setCompletedCustomerIds([]);
+    setActiveCustomer(null);
+    setServiceCompleted(false);
+    resetGame();
+  }, [clearPrefetchedOpenings, resetGame]);
+
+  if (screen === 'lobby') {
     return (
-      <TitleScreen
-        onStartGame={handleStartGame}
-        hasSavedGame={hasContinuableSave}
-        savedSummary={savedSummary}
-        onContinueGame={handleContinueGame}
-        muted={muted}
-        onToggleMute={handleToggleMute}
-        highScore={highScoreOneMato}
-      />
+      <>
+        <Lobby
+          onStartGame={handleStartGame}
+          hasSavedGame={hasContinuableSave}
+          savedSummary={savedSummary}
+          onContinueGame={handleContinueGame}
+          canDecorate={canDecorate}
+          onOpenDecor={handleOpenDecor}
+          highScore={highScoreOneMato}
+          onOpenTambo={() => setTamboOpen(true)}
+          onResetSave={handleResetSave}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+        />
+        <TamboDrawer
+          open={tamboOpen}
+          onOpenChange={setTamboOpen}
+          unlockedLoreIds={unlockedLoreIds}
+        />
+      </>
     );
   }
 
-  const isSettlementOpen = phase === 'settlement' || phase === 'gameover';
+  const isSettlementOpen = !decorOpen && (phase === 'settlement' || phase === 'gameover');
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#FAF8F5] text-[#1C1917]">
@@ -628,7 +798,48 @@ export default function HomePage() {
           aria-label="Status layanan dan kontrol fase"
           className="w-full max-w-[min(960px,max(280px,calc((100dvh-11.5rem)*16/9)))] rounded-xl border border-[#E7E0D6] bg-white px-4 py-2.5 shadow-xs"
         >
-          {phase === 'noon' ? (
+          {decorOpen ? (
+            <div
+              role="region"
+              aria-label="Tata & Dekor Lapau"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <Badge className="bg-[#FDF8EC] text-[#7A5915] ring-1 ring-[#C89B3C]/60 hover:bg-[#FDF8EC] tabular-nums">
+                  <Paintbrush className="size-3.5 text-[#8B1E1E]" />
+                  Tata &amp; Dekor Lapau
+                </Badge>
+                <span className="tabular-nums text-[#57534E]">
+                  Kas <span className="font-semibold text-[#1C1917]">{formatRupiahShort(cash)}</span> · Investasi{' '}
+                  <span className="font-semibold text-[#8B1E1E]">{formatRupiahShort(totalUpgradeCost)}</span>
+                </span>
+                <span className="text-[#57534E]">
+                  {renoFocus
+                    ? `${UPGRADE_CATALOG[renoFocus].name} — klik/ketuk untuk upgrade atau ganti tampilan.`
+                    : 'Klik/ketuk perabot di Lapau untuk upgrade atau ganti tampilan.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleReturnTitle}
+                  className="h-9 rounded-xl border-[#E7E0D6] px-3 text-xs font-semibold text-[#1C1917] hover:bg-[#F5EFE6] sm:text-sm"
+                >
+                  <ArrowLeft className="size-4" />
+                  Kembali ke Lobby
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleContinueGame}
+                  className="h-9 rounded-xl bg-[#8B1E1E] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#731818] sm:text-sm"
+                >
+                  Lanjut Main
+                  <ArrowRight className="size-4 text-[#F7DC98]" />
+                </Button>
+              </div>
+            </div>
+          ) : phase === 'noon' ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 text-xs">
                 {serviceCompleted ? (
@@ -682,9 +893,23 @@ export default function HomePage() {
         </section>
       </main>
 
+      {/* Panel bawah untuk perabot yang diklik/diketuk di Lapau */}
+      <UpgradeSheet
+        open={decorOpen && renoSheetItem !== null}
+        upgradeId={renoSheetItem}
+        ownedUpgrades={ownedUpgrades}
+        displayedLevel={
+          renoSheetItem ? getDisplayedLevel(renoSheetItem, ownedUpgrades, equippedUpgrades) : 0
+        }
+        cash={cash}
+        onBuy={handleBuyUpgrade}
+        onSelectVisual={handleSelectVisual}
+        onClose={() => setRenoSheetItem(null)}
+      />
+
       {/* Modal Fase Pagi — Pasar & Takar Masak */}
       <MorningModal
-        open={phase === 'morning'}
+        open={!decorOpen && phase === 'morning'}
         round={round}
         totalRounds={totalRounds}
         day={day}
@@ -696,13 +921,14 @@ export default function HomePage() {
         crowdMultiplier={crowdMultiplier}
         initialPortions={round === 1 ? undefined : dailyPlan}
         calculateDishHpp={calculateDishHpp}
-        validateDailyPlan={validateDailyPlan}
+        validateDailyPlan={validatePlanWithUpgrades}
+        maxPortionsPerDish={MAX_PORTIONS_PER_DISH + portionCapBonus}
         onSubmit={handleMorningSubmit}
       />
 
       {/* Modal Fase Siang — Dialog AI Kato Nan Ampek */}
       <DialogueModal
-        open={phase === 'noon' && activeCustomer !== null}
+        open={!decorOpen && phase === 'noon' && activeCustomer !== null}
         scenarioId={activeCustomer?.scenarioId ?? null}
         round={round}
         day={day}
@@ -726,7 +952,7 @@ export default function HomePage() {
 
       {/* Modal Fase Sore — AI Dynamic Event Director */}
       <EveningEventModal
-        open={phase === 'evening'}
+        open={!decorOpen && phase === 'evening'}
         round={round}
         totalRounds={totalRounds}
         day={day}

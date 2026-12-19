@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { useEffect } from 'react';
@@ -225,11 +225,11 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
     expect(layout).toContain('Plus_Jakarta_Sans');
     expect(layout).toContain('Rantau Tycoon: Kongsi 100 Hari');
 
-    expect(page).toContain("ssr: false");
-    expect(page).toContain("PhaserContainer");
+    expect(page).toContain('ssr: false');
+    expect(page).toContain('PhaserContainer');
   });
 
-  it('runs a full 3-round Mode Demo Juri cycle from TitleScreen to Day-100 Sistem Mato Settlement', async () => {
+  it('runs a full 3-round Mode Demo Juri cycle from Lobby to Day-100 Sistem Mato Settlement', async () => {
     const fetchSpy = installMockFetch();
 
     const serviceWaves: ServiceCustomer[][] = [];
@@ -249,16 +249,32 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
     const offEtalase = gameEventBus.on('etalase:update', (payload) => {
       etalaseUpdates.push(payload);
     });
+    const renovationStarts: GameCommandMap['renovation:start'][] = [];
+    let renovationEnds = 0;
+    const sheetStates: boolean[] = [];
+    const offRenoStart = gameEventBus.on('renovation:start', (payload) => {
+      renovationStarts.push(payload);
+    });
+    const offRenoEnd = gameEventBus.on('renovation:end', () => {
+      renovationEnds += 1;
+    });
+    const offRenoSheet = gameEventBus.on('renovation:sheet', ({ open }) => {
+      sheetStates.push(open);
+    });
 
     render(<HomePage />);
 
-    // 1. Layar Judul -> pilih Mode Demo Juri (3 Babak)
+    // 1. Lobby -> Main -> pilih Mode Demo Juri (3 Babak), maksimal 2 klik
+    fireEvent.click(screen.getByRole('button', { name: /^Main$/i }));
     expect(screen.getByText(/Mode Demo Juri/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
 
-    // Jalankan 3 babak penuh hingga Hari ke-100
+    // Jalankan 3 babak penuh hingga Hari ke-100 (jeda babak langsung ke Fase Pagi; dekor lewat Lobby)
+    let decorVisits = 0;
     for (let roundNum = 1; roundNum <= 3; roundNum += 1) {
-      // Fase Pagi terbuka
+      expect(screen.queryByRole('region', { name: /Tata & Dekor Lapau/i })).toBeNull();
+
+      // Fase Pagi terbuka langsung
       await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
       const openLapauBtn = screen.getByRole('button', { name: /Buka Lapau!/i });
       expect((openLapauBtn as HTMLButtonElement).disabled).toBe(false);
@@ -266,10 +282,43 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
 
       // Phaser menerima service:start untuk babak ini
       await waitFor(() => {
-        expect(serviceWaves.length).toBe(roundNum);
+        expect(serviceWaves.length).toBeGreaterThanOrEqual(roundNum);
       });
 
-      const wave = serviceWaves[roundNum - 1];
+      // Pada Babak 2, uji buka "Tata & Dekor Lapau" lewat Lobby
+      if (roundNum === 2) {
+        fireEvent.click(screen.getByRole('button', { name: /Kembali ke layar judul/i }));
+        const decorBtn = await screen.findByRole('button', { name: /Tata & Dekor Lapau/i });
+        expect((decorBtn as HTMLButtonElement).disabled).toBe(false);
+        fireEvent.click(decorBtn);
+
+        await screen.findByRole('region', { name: /Tata & Dekor Lapau/i });
+        decorVisits += 1;
+        expect(renovationStarts.at(-1)).toMatchObject({ title: 'TATA & DEKOR LAPAU' });
+
+        const cashBefore = useGameStore.getState().cash;
+        act(() => gameEventBus.emit('renovation:interact', { upgradeId: 'meja_kursi' }));
+        const sheet = await screen.findByRole('dialog', { name: /Meja & Kursi Tambahan/i });
+        expect(sheetStates.at(-1)).toBe(true);
+        fireEvent.click(within(sheet).getByRole('button', { name: /^Beli/i }));
+        expect(useGameStore.getState().cash).toBe(cashBefore - 4_000_000);
+        expect(useGameStore.getState().ownedUpgrades).toEqual({ meja_kursi: 1 });
+        expect(sheet.textContent).toContain('Lv 1/3');
+
+        // Ganti tampilan ke Asli (Lv 0) lalu kembali ke Lv 1 — bonus tetap Lv 1
+        fireEvent.click(within(sheet).getByRole('button', { name: /^Asli$/i }));
+        expect(useGameStore.getState().equippedUpgrades.meja_kursi).toBe(0);
+        expect(useGameStore.getState().ownedUpgrades.meja_kursi).toBe(1);
+        fireEvent.click(within(sheet).getByRole('button', { name: /^Lv 1$/i }));
+        expect(useGameStore.getState().equippedUpgrades.meja_kursi).toBe(1);
+
+        // Lanjut Main langsung kembali ke Fase Siang Babak 2
+        fireEvent.click(screen.getByRole('button', { name: /Lanjut Main/i }));
+        expect(renovationEnds).toBe(1);
+        expect(screen.queryByRole('region', { name: /Tata & Dekor Lapau/i })).toBeNull();
+      }
+
+      const wave = serviceWaves[serviceWaves.length - 1];
       const specials = wave.filter((c) => c.isSpecial);
       expect(specials.length).toBe(2);
 
@@ -345,13 +394,26 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
       screen.getByText(/Dima bumi dipijak, di sinan langik dijunjuang/i),
     ).toBeTruthy();
 
-    // Verifikasi Hari ke-100 tepat & rentang Nilai 1 Mato realistis (Task 11 Step 3)
+    // Verifikasi Hari ke-100 tepat & rentang Nilai 1 Mato realistis
     const finalState = useGameStore.getState();
     expect(finalState.day).toBe(100);
     expect(finalState.phase).toBe('settlement');
     expect(finalState.settlement).not.toBeNull();
     expect(finalState.settlement!.valuePerMato).toBeGreaterThanOrEqual(1_000_000);
     expect(finalState.settlement!.valuePerMato).toBeLessThanOrEqual(5_000_000);
+
+    // Pembelian lewat Tata & Dekor Lapau tercermin di Tutup Buku
+    expect(decorVisits).toBe(1);
+    expect(renovationStarts).toHaveLength(1);
+    expect(finalState.settlement!.totalUpgradeCost).toBe(4_000_000);
+    expect(finalState.settlement!.grossProfit).toBe(
+      finalState.totalSalesRevenue -
+        finalState.totalIngredientCost -
+        finalState.totalFixedOpsCost +
+        finalState.totalOtherNetRp -
+        4_000_000,
+    );
+    expect(screen.getByText(/Biaya Investasi Usaha/i).parentElement?.textContent).toContain('Rp 4.000.000');
 
     // Cek seluruh 4 arketipe Kato Nan Ampek muncul di Mode Demo 3 babak
     const seenArchetypes = new Set(
@@ -371,7 +433,7 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
     await screen.findByRole('heading', { name: 'Buku Tambo Literasi' });
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-    // Uji tombol Main Lagi kembali ke TitleScreen dengan Rekor 1 Mato tersimpan
+    // Uji tombol Main Lagi kembali ke Lobby dengan Rekor 1 Mato tersimpan
     fireEvent.click(screen.getByRole('button', { name: /Main Lagi/i }));
     await screen.findByText(/Rekor 1 Mato:/i);
 
@@ -386,6 +448,9 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
     offReact();
     offPhase();
     offEtalase();
+    offRenoStart();
+    offRenoEnd();
+    offRenoSheet();
   });
 
   it('recovers cleanly from corrupted localStorage and supports Return to Title + Continue Game mid-noon', async () => {
@@ -398,7 +463,8 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
 
     render(<HomePage />);
 
-    // Tidak crash, tombol Lanjutkan Permainan belum muncul
+    // Tidak crash, tombol Lanjutkan Permainan belum muncul di sub-menu Main
+    fireEvent.click(await screen.findByRole('button', { name: /^Main$/i }));
     await screen.findByText(/Mode Demo Juri/i);
     expect(screen.queryByRole('button', { name: /Lanjutkan Permainan/i })).toBeNull();
 
@@ -410,9 +476,10 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
       expect(serviceWaves.length).toBe(1);
     });
 
-    // Klik Home di TopHud (saat Fase Siang) -> kembali ke Layar Judul tanpa hapus save
+    // Klik Home di TopHud (saat Fase Siang) -> kembali ke Lobby tanpa hapus save
     const homeBtn = screen.getByRole('button', { name: /Kembali ke layar judul/i });
     fireEvent.click(homeBtn);
+    fireEvent.click(await screen.findByRole('button', { name: /^Main$/i }));
 
     // Tombol Lanjutkan Permainan muncul dan memuat ulang progres Mode Penuh di Fase Siang
     const continueBtn = await screen.findByRole('button', {
@@ -439,6 +506,7 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
 
     render(<HomePage />);
 
+    fireEvent.click(screen.getByRole('button', { name: /^Main$/i }));
     fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
     await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
     fireEvent.click(screen.getByRole('button', { name: /Buka Lapau!/i }));
