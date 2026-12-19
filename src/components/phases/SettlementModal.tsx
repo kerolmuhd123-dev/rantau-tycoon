@@ -49,6 +49,7 @@ import type {
   MatoSettlement,
 } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { SettlementHero } from './settlement/SettlementHero';
 
 export interface SettlementFinancialInput {
   totalSalesRevenue: number;
@@ -485,6 +486,14 @@ function SettlementBody({
             </div>
           </div>
         )}
+
+        {/* Kartu perayaan: bintang, gelar, angka besar & piring bagi hasil (tampilan saja) */}
+        <SettlementHero
+          isGameOver={isGameOver}
+          settlement={activeSettlement}
+          katoCorrectCount={katoCorrectCount}
+          katoTotalCount={katoTotalCount}
+        />
 
         {/* Section 1: Deterministic P&L + Zakat + Ratio Toggle */}
         <section className="grid gap-4 lg:grid-cols-12">

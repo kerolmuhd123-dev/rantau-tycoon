@@ -5,15 +5,12 @@ import Image from 'next/image';
 import {
   ArrowLeft,
   BookOpen,
-  ChefHat,
   Clock,
   HelpCircle,
   Info,
-  MessageSquareHeart,
   Paintbrush,
   Play,
   RotateCcw,
-  Scale,
   Settings,
   Sparkles,
   Trash2,
@@ -36,6 +33,7 @@ import { Slider } from '@/components/ui/slider';
 import { MODE_CONFIG, TOTAL_DAYS } from '@/lib/constants';
 import { useSettingsStore, type AnimationSpeed, type IntroMode } from '@/lib/settings';
 import type { GameMode } from '@/lib/types';
+import { HowToPlayTour } from './tutorial/HowToPlayTour';
 
 export interface SavedGamePreview {
   mode: GameMode;
@@ -70,30 +68,6 @@ function formatRupiah(amount: number): string {
 function sliderValue(value: number | readonly number[]): number {
   return typeof value === 'number' ? value : (value[0] ?? 0);
 }
-
-const HOW_TO_PLAY_STEPS = [
-  {
-    step: '1',
-    icon: ChefHat,
-    title: 'Fase Pagi — Pasar & Takar Masak',
-    description:
-      'Pantau harga 4 bahan pokok dan ramalan keramaian. Atur porsi harian 5 lauk berdasarkan HPP & margin agar laris tanpa banyak sisa.',
-  },
-  {
-    step: '2',
-    icon: MessageSquareHeart,
-    title: 'Fase Siang — Buka Lapau & Kato Nan Ampek',
-    description:
-      'Klik pelanggan spesial bertanda (!). Pilih kaidah tutur Kato Nan Ampek yang tepat untuk meraih tip, reputasi, dan kartu Buku Tambo.',
-  },
-  {
-    step: '3',
-    icon: Scale,
-    title: 'Fase Sore & Hari ke-100 — Dilema & Sistem Mato',
-    description:
-      'Sikapi peristiwa perantauan dan permintaan panjar secara amanah. Di Hari ke-100, hitung Zakat 2,5% lalu bagi laba kongsi berdasarkan bobot Mato.',
-  },
-] as const;
 
 const CREDIT_ITEMS = [
   { name: 'Next.js, React, Tailwind CSS', note: 'Framework web & UI (MIT)' },
@@ -419,28 +393,10 @@ export function Lobby({
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-[#8B1E1E]">Cara Main</DialogTitle>
             <DialogDescription className="text-[#57534E]">
-              Tiga fase berulang hingga Tutup Buku Hari ke-100. Jaga kas, reputasi, dan moral tim.
+              Empat langkah singkat — coba langsung tiap langkahnya.
             </DialogDescription>
           </DialogHeader>
-          <ol className="space-y-3 py-1">
-            {HOW_TO_PLAY_STEPS.map((item) => {
-              const StepIcon = item.icon;
-              return (
-                <li key={item.step} className="flex items-start gap-3 rounded-xl border border-[#E7E0D6] bg-white p-3.5">
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#8B1E1E] text-xs font-bold text-white tabular-nums">
-                    {item.step}
-                  </div>
-                  <div className="space-y-1">
-                    <p className="flex items-center gap-1.5 text-sm font-semibold">
-                      <StepIcon className="size-4 text-[#C89B3C]" />
-                      {item.title}
-                    </p>
-                    <p className="text-xs leading-relaxed text-[#57534E]">{item.description}</p>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+          <HowToPlayTour />
           <DialogFooter className="border-[#E7E0D6] bg-[#F5EFE6]/70">
             <DialogClose render={<Button type="button" className="bg-[#8B1E1E] text-white hover:bg-[#731818]" />}>
               Siap Merantau!

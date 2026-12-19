@@ -47,6 +47,8 @@ import type {
   RoundSummary,
 } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { RoundReport } from './settlement/RoundReport';
+import { ChoiceCard } from './evening/ChoiceCard';
 
 interface LoreRecord {
   id: LoreId;
@@ -353,6 +355,7 @@ function EveningEventBody({
 
       {/* Scrollable Body */}
       <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <RoundReport round={round} summary={lastRoundSummary} />
         {status === 'loading' && (
           <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-[#E7E0D6] bg-white px-6 py-12 text-center">
             <div className="flex size-12 items-center justify-center rounded-full bg-[#FDF8EC] ring-1 ring-[#E8D49E]">
@@ -420,128 +423,31 @@ function EveningEventBody({
                 </p>
 
                 <div className="space-y-2.5">
-                  {event.choices.map((choice, idx) => {
-                    const { effects } = choice;
-                    const panjarAmount = effects.panjarAmount ?? 0;
-                    const hasPanjar =
-                      panjarAmount > 0 && Boolean(effects.panjarEmployeeId);
-                    const panjarEmpName = effects.panjarEmployeeId
-                      ? employeeNameMap.get(effects.panjarEmployeeId) ??
-                        effects.panjarEmployeeId
-                      : null;
-
-                    return (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        onClick={() => setSelectedChoice(choice)}
-                        className="group flex w-full flex-col gap-2 rounded-xl border border-[#E7E0D6] bg-white p-3.5 text-left transition-all hover:border-[#8B1E1E] hover:bg-[#FDF8EC]/50 focus-visible:ring-2 focus-visible:ring-[#C89B3C] focus-visible:outline-none"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2.5">
-                            <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-[#FAF8F5] text-xs font-bold text-[#8B1E1E] ring-1 ring-[#E7E0D6] group-hover:bg-[#8B1E1E] group-hover:text-white tabular-nums">
-                              {idx + 1}
-                            </span>
-                            <div>
-                              <p className="text-sm font-bold text-[#1C1917] group-hover:text-[#8B1E1E]">
-                                {choice.label}
-                              </p>
-                              {choice.katoHint && (
-                                <p className="mt-0.5 text-[11px] font-medium text-[#7A5915]">
-                                  {choice.katoHint}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Impact Preview Badges */}
-                        <div className="flex flex-wrap items-center gap-1.5 pl-8 tabular-nums">
-                          {effects.cashDelta !== 0 && (
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                'text-[11px] font-semibold',
-                                effects.cashDelta > 0
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                  : 'border-red-200 bg-red-50 text-[#B91C1C]',
-                              )}
-                            >
-                              <Coins className="size-3" />
-                              Kas {formatSignedRupiah(effects.cashDelta)}
-                            </Badge>
-                          )}
-
-                          {effects.reputationDelta !== 0 && (
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                'text-[11px] font-semibold',
-                                effects.reputationDelta > 0
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                  : 'border-red-200 bg-red-50 text-[#B91C1C]',
-                              )}
-                            >
-                              <Star className="size-3" />
-                              Reputasi{' '}
-                              {effects.reputationDelta > 0
-                                ? `+${effects.reputationDelta}`
-                                : effects.reputationDelta}
-                            </Badge>
-                          )}
-
-                          {effects.moraleDelta !== 0 && (
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                'text-[11px] font-semibold',
-                                effects.moraleDelta > 0
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                  : 'border-red-200 bg-red-50 text-[#B91C1C]',
-                              )}
-                            >
-                              <HeartHandshake className="size-3" />
-                              Moral{' '}
-                              {effects.moraleDelta > 0
-                                ? `+${effects.moraleDelta}`
-                                : effects.moraleDelta}
-                            </Badge>
-                          )}
-
-                          {hasPanjar && panjarEmpName && (
-                            <Badge
-                              variant="outline"
-                              className="border-[#C89B3C] bg-[#FDF8EC] text-[11px] font-bold text-[#7A5915]"
-                            >
-                              <HandCoins className="size-3 text-[#C89B3C]" />
-                              Panjar {panjarEmpName}: {formatRupiah(panjarAmount)}
-                            </Badge>
-                          )}
-
-                          {effects.unlockLoreId && (
-                            <Badge
-                              variant="outline"
-                              className="border-[#8B1E1E]/30 bg-[#8B1E1E]/5 text-[11px] font-semibold text-[#8B1E1E]"
-                            >
-                              <BookOpen className="size-3" />
-                              Buka Kartu Tambo
-                            </Badge>
-                          )}
-                        </div>
-
-                        {hasPanjar && (
-                          <p className="pl-8 text-[11px] text-[#57534E]">
-                            * Panjar memotong kas sekarang &amp; dipotong dari jatah Mato karyawan di Hari ke-100 (tidak mengurangi Laba Kotor/Zakat).
-                          </p>
-                        )}
-                      </button>
-                    );
-                  })}
+                  {event.choices.map((choice, idx) => (
+                    <ChoiceCard
+                      key={choice.id}
+                      index={idx}
+                      choice={choice}
+                      panjarEmployeeName={
+                        choice.effects.panjarEmployeeId
+                          ? employeeNameMap.get(choice.effects.panjarEmployeeId) ??
+                            choice.effects.panjarEmployeeId
+                          : null
+                      }
+                      onSelect={setSelectedChoice}
+                    />
+                  ))}
                 </div>
+                {event.choices.some((c) => (c.effects.panjarAmount ?? 0) > 0) && (
+                  <p className="text-[11px] text-[#57534E]">
+                    * Panjar memotong kas sekarang &amp; dipotong dari jatah Mato karyawan di Hari ke-100 (tidak mengurangi Laba Kotor/Zakat).
+                  </p>
+                )}
               </div>
             ) : (
-              /* Selected Choice Outcome Summary */
-              <div className="space-y-3">
+              /* Selected Choice Outcome Summary — kartu "dibalik" memperlihatkan angka pasti */
+              <div className="evening-flip space-y-3">
+                <style>{`@keyframes evening-flip { from { transform: perspective(900px) rotateY(80deg); opacity: 0; } to { transform: perspective(900px) rotateY(0); opacity: 1; } } .evening-flip { animation: evening-flip 520ms cubic-bezier(.2,.8,.3,1.1) both; transform-origin: center; } @media (prefers-reduced-motion: reduce) { .evening-flip { animation: none; } }`}</style>
                 <div className="rounded-xl border border-[#C89B3C] bg-white p-4 shadow-xs">
                   <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-[#8B1E1E] uppercase">
                     <CheckCircle2 className="size-4 text-emerald-600" />
