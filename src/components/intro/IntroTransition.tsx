@@ -42,8 +42,10 @@ const INTRO_CSS = `
   transition: transform var(--intro-open-ms) cubic-bezier(0.7, 0, 0.25, 1);
   will-change: transform;
 }
-.intro-half-left { left: 0; background-position: 0 0, 0 0, 0 0; box-shadow: inset -2px 0 0 rgba(200,155,60,0.55); }
-.intro-half-right { right: 0; background-position: 100% 0, 0 0, 0 0; box-shadow: inset 2px 0 0 rgba(200,155,60,0.55); }
+.intro-half-left { left: 0; background-position: 0 0, 0 0, 0 0; }
+.intro-half-right { right: 0; background-position: 100% 0, 0 0, 0 0; }
+.intro-root[data-phase="open"] .intro-half-left { box-shadow: inset -3px 0 0 rgba(232,199,122,0.9); }
+.intro-root[data-phase="open"] .intro-half-right { box-shadow: inset 3px 0 0 rgba(232,199,122,0.9); }
 .intro-root[data-phase="open"] .intro-half-left { transform: translateX(-102%); }
 .intro-root[data-phase="open"] .intro-half-right { transform: translateX(102%); }
 .intro-scene {
