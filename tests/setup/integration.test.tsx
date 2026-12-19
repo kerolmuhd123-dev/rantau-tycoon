@@ -1,0 +1,394 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import fs from 'node:fs';
+import path from 'node:path';
+import { useEffect } from 'react';
+import {
+  gameEventBus,
+  type GameCommandMap,
+  type ServiceCustomer,
+} from '@/game/event-bus';
+import { STORAGE_KEY, useGameStore } from '@/lib/store';
+import type {
+  DialogueResponse,
+  EvaluateResponse,
+  EventResponse,
+} from '@/lib/types';
+
+// Mock next/image agar ringan di jsdom
+vi.mock('next/image', () => ({
+  default: (props: React.ImgHTMLAttributes<HTMLImageElement> & { unoptimized?: boolean; preload?: boolean }) => {
+    const { unoptimized, preload, alt, ...rest } = props;
+    void unoptimized;
+    void preload;
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img alt={alt ?? ''} {...rest} />;
+  },
+}));
+
+// Mock next/dynamic untuk memuat PhaserCanvas palsu secara sinkron di jsdom tanpa WebGL
+vi.mock('next/dynamic', () => ({
+  default: () => {
+    return function MockPhaserCanvas({ className }: { className?: string }) {
+      useEffect(() => {
+        gameEventBus.emit('scene:ready', {});
+      }, []);
+      return (
+        <div data-testid="mock-phaser-canvas" className={className}>
+          Mock Lapau Canvas
+        </div>
+      );
+    };
+  },
+}));
+
+import HomePage from '@/app/page';
+
+const MOCK_DIALOGUE_LIVE: DialogueResponse = {
+  isFallback: false,
+  npcReply: 'Elok bana tutur anak mudo ko, santan jo rempah memang jadi kuncinyo.',
+  katoGrade: 'tepat',
+  culturalScore: 94,
+  mood: 'happy',
+  reputationDelta: 8,
+  bonusTipRp: 100_000,
+  learningNote: 'Kato Mandaki digunakan kepada Datuak atau yang lebih tua.',
+  unlockLoreId: 'lore-rendang',
+};
+
+const MOCK_EVENT_FALLBACK: EventResponse = {
+  isFallback: true,
+  title: 'Ajo Rian Memohon Panjar Kuliah Adik',
+  narrative: 'Usai layanan siang, Ajo Rian meminta uang muka panjar untuk biaya kuliah adiknya.',
+  culturalContext: 'Dalam Sistem Mato, panjar dicatat transparan dan dipotong di Hari ke-100.',
+  category: 'karyawan',
+  choices: [
+    {
+      id: 'opt-panjar',
+      label: 'Setujui panjar Rp 500.000 dengan catatan terbuka',
+      katoHint: 'Kato Manurun — lembut dan mendukung',
+      effects: {
+        cashDelta: 0,
+        reputationDelta: 4,
+        moraleDelta: 8,
+        panjarEmployeeId: 'rian',
+        panjarAmount: 500_000,
+        panjarReason: 'Biaya kuliah adik',
+        unlockLoreId: 'lore-panjar-rantau',
+      },
+      outcomeText: 'Ajo Rian sangat bersyukur dan makin bersemangat melayani tamu.',
+    },
+    {
+      id: 'opt-half',
+      label: 'Berikan setengahnya dulu Rp 250.000',
+      katoHint: 'Kato Mandata — musyawarah',
+      effects: {
+        cashDelta: 0,
+        reputationDelta: 0,
+        moraleDelta: 2,
+        panjarEmployeeId: 'rian',
+        panjarAmount: 250_000,
+        panjarReason: 'Sebagian biaya kuliah adik',
+        unlockLoreId: null,
+      },
+      outcomeText: 'Ajo Rian memahami kondisi kas dan tetap bekerja baik.',
+    },
+    {
+      id: 'opt-decline',
+      label: 'Tunda panjar sampai tutup buku',
+      katoHint: 'Kato Malereang — menolak halus',
+      effects: {
+        cashDelta: 0,
+        reputationDelta: 0,
+        moraleDelta: -6,
+        panjarEmployeeId: null,
+        panjarAmount: 0,
+        panjarReason: null,
+        unlockLoreId: null,
+      },
+      outcomeText: 'Ajo Rian mengerti namun tampak sedikit lesu.',
+    },
+  ],
+};
+
+const MOCK_EVALUATE_LIVE: EvaluateResponse = {
+  isFallback: false,
+  titleRank: 'Saudagar Tangguh',
+  mamakSpeech: 'Alhamdulillah, kongsi 100 hari berjalan rukun, jujur, dan menguntungkan.',
+  strengths: [
+    'Tata krama Kato Nan Ampek terjaga dengan baik',
+    'Transparansi catatan panjar menjaga moral tim',
+  ],
+  improvements: [
+    'Optimalkan porsi harian agar sisa lauk makin minim',
+    'Kumpulkan seluruh 12 kartu Buku Tambo Literasi',
+  ],
+  petatahPetitih: {
+    minang: 'Dima bumi dipijak, di sinan langik dijunjuang.',
+    arti: 'Di mana pun merantau, junjung tinggi adat dan kearifan setempat.',
+  },
+};
+
+function installMockFetch() {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/ai/dialogue')) {
+      return new Response(JSON.stringify(MOCK_DIALOGUE_LIVE), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/api/ai/event')) {
+      return new Response(JSON.stringify(MOCK_EVENT_FALLBACK), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/api/ai/evaluate')) {
+      return new Response(JSON.stringify(MOCK_EVALUATE_LIVE), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('{}', { status: 404 });
+  });
+  return fetchSpy;
+}
+
+describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo Loop', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    gameEventBus.removeAllListeners();
+    gameEventBus.clearLastPayloads();
+    useGameStore.getState().resetGame();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    gameEventBus.removeAllListeners();
+    gameEventBus.clearLastPayloads();
+  });
+
+  it('applies Warm Modern Minang palette in globals.css and Plus Jakarta Sans in layout.tsx', () => {
+    const root = path.resolve(__dirname, '../..');
+    const css = fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8');
+    const layout = fs.readFileSync(path.join(root, 'src/app/layout.tsx'), 'utf8');
+    const page = fs.readFileSync(path.join(root, 'src/app/page.tsx'), 'utf8');
+
+    expect(css).toContain('#FAF8F5');
+    expect(css).toContain('#FFFFFF');
+    expect(css).toContain('#1C1917');
+    expect(css).toContain('#57534E');
+    expect(css).toContain('#8B1E1E');
+    expect(css).toContain('#C89B3C');
+    expect(css).toContain('--font-plus-jakarta-sans');
+
+    expect(layout).toContain('Plus_Jakarta_Sans');
+    expect(layout).toContain('Rantau Tycoon: Kongsi 100 Hari');
+
+    expect(page).toContain("ssr: false");
+    expect(page).toContain("PhaserContainer");
+  });
+
+  it('runs a full 3-round Mode Demo Juri cycle from TitleScreen to Day-100 Sistem Mato Settlement', async () => {
+    const fetchSpy = installMockFetch();
+
+    const serviceWaves: ServiceCustomer[][] = [];
+    const npcReactions: GameCommandMap['npc:react'][] = [];
+    const phaseChanges: GameCommandMap['phase:change'][] = [];
+    const etalaseUpdates: GameCommandMap['etalase:update'][] = [];
+
+    const offStart = gameEventBus.on('service:start', ({ customers }) => {
+      serviceWaves.push(customers);
+    });
+    const offReact = gameEventBus.on('npc:react', (payload) => {
+      npcReactions.push(payload);
+    });
+    const offPhase = gameEventBus.on('phase:change', (payload) => {
+      phaseChanges.push(payload);
+    });
+    const offEtalase = gameEventBus.on('etalase:update', (payload) => {
+      etalaseUpdates.push(payload);
+    });
+
+    render(<HomePage />);
+
+    // 1. Layar Judul -> pilih Mode Demo Juri (3 Babak)
+    expect(screen.getByText(/Mode Demo Juri/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
+
+    // Jalankan 3 babak penuh hingga Hari ke-100
+    for (let roundNum = 1; roundNum <= 3; roundNum += 1) {
+      // Fase Pagi terbuka
+      await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
+      const openLapauBtn = screen.getByRole('button', { name: /Buka Lapau!/i });
+      expect((openLapauBtn as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(openLapauBtn);
+
+      // Phaser menerima service:start untuk babak ini
+      await waitFor(() => {
+        expect(serviceWaves.length).toBe(roundNum);
+      });
+
+      const wave = serviceWaves[roundNum - 1];
+      const specials = wave.filter((c) => c.isSpecial);
+      expect(specials.length).toBe(2);
+
+      // Sebelum service:complete, tombol lanjut ke Fase Sore masih nonaktif
+      const nextEveningBtn = screen.getByRole('button', { name: /Melayani Pelanggan/i });
+      expect((nextEveningBtn as HTMLButtonElement).disabled).toBe(true);
+
+      // Pada Babak 1, uji dialog AI Kato Nan Ampek melalui Signal customer:select
+      if (roundNum === 1) {
+        const firstSpecial = specials[0];
+        act(() => {
+          gameEventBus.emit('customer:select', {
+            customerId: firstSpecial.id,
+            archetype: firstSpecial.archetype,
+            dishId: firstSpecial.dishId,
+            scenarioId: firstSpecial.scenarioId,
+          });
+        });
+
+        await screen.findByText(/Dialog AI · Kato Nan Ampek/i);
+        fireEvent.click(screen.getByRole('button', { name: /Kato Mandaki/i }));
+        fireEvent.change(screen.getByLabelText(/Ketik Balasanmu/i), {
+          target: {
+            value:
+              'Salamaik siang, Datuak. Rendang malambangkan ampek unsur adat Minangkabau.',
+          },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Kirim Balasan/i }));
+
+        await screen.findByText(/Kato Tepat/i);
+        expect(screen.getByText(/Kartu Buku Tambo Baru Terbuka!/i)).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /Lanjutkan Layanan/i }));
+
+        await waitFor(() => {
+          expect(npcReactions.length).toBe(1);
+        });
+        expect(npcReactions[0]).toMatchObject({
+          customerId: firstSpecial.id,
+          mood: 'happy',
+          cashDelta: 100_000,
+          repDelta: 8,
+        });
+      }
+
+      // Phaser selesai melayani antrean -> aktifkan tombol Lanjut ke Fase Sore
+      act(() => {
+        gameEventBus.emit('service:complete', {});
+      });
+      const proceedBtn = await screen.findByRole('button', {
+        name: /Lanjut ke Fase Sore/i,
+      });
+      expect((proceedBtn as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(proceedBtn);
+
+      // Fase Sore: Event AI (uji badge Mode Cadangan karena isFallback: true)
+      await screen.findByText(/Ajo Rian Memohon Panjar Kuliah Adik/i);
+      expect(screen.getByText(/Mode Cadangan/i)).toBeTruthy();
+
+      fireEvent.click(
+        screen.getByRole('button', { name: /Setujui panjar Rp 500\.000/i }),
+      );
+      const confirmLabel =
+        roundNum === 3
+          ? /Menuju Tutup Buku Hari ke-100/i
+          : /Lanjut ke Babak Berikutnya/i;
+      fireEvent.click(await screen.findByRole('button', { name: confirmLabel }));
+    }
+
+    // Klimaks: Papan Tutup Buku Hari ke-100 & AI Mentor Mamak
+    await screen.findByText(/Papan Tutup Buku 100 Hari & Bagi Hasil Sistem Mato/i);
+    await screen.findByText(/Saudagar Tangguh/i);
+    expect(
+      screen.getByText(/Dima bumi dipijak, di sinan langik dijunjuang/i),
+    ).toBeTruthy();
+
+    // Verifikasi Hari ke-100 tepat & rentang Nilai 1 Mato realistis (Task 11 Step 3)
+    const finalState = useGameStore.getState();
+    expect(finalState.day).toBe(100);
+    expect(finalState.phase).toBe('settlement');
+    expect(finalState.settlement).not.toBeNull();
+    expect(finalState.settlement!.valuePerMato).toBeGreaterThanOrEqual(1_000_000);
+    expect(finalState.settlement!.valuePerMato).toBeLessThanOrEqual(5_000_000);
+
+    // Cek seluruh 4 arketipe Kato Nan Ampek muncul di Mode Demo 3 babak
+    const seenArchetypes = new Set(
+      serviceWaves.flat().filter((c) => c.isSpecial).map((c) => c.archetype),
+    );
+    expect(seenArchetypes.has('datuak')).toBe(true);
+    expect(seenArchetypes.has('mahasiswa')).toBe(true);
+    expect(seenArchetypes.has('adik_pelajar')).toBe(true);
+    expect(seenArchetypes.has('sumando')).toBe(true);
+
+    // Uji toggle rasio 50:50 -> 55:45
+    fireEvent.click(screen.getByRole('button', { name: '55:45' }));
+    expect(useGameStore.getState().ownerSharePct).toBe(55);
+
+    // Uji buka Buku Tambo dari SettlementModal & tampilkan kartu terbuka
+    fireEvent.click(screen.getByRole('button', { name: /Buku Tambo \(/i }));
+    await screen.findByRole('heading', { name: 'Buku Tambo Literasi' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    // Uji tombol Main Lagi kembali ke TitleScreen dengan Rekor 1 Mato tersimpan
+    fireEvent.click(screen.getByRole('button', { name: /Main Lagi/i }));
+    await screen.findByText(/Rekor 1 Mato:/i);
+
+    // Verifikasi EventBus & endpoint AI benar-benar dipanggil
+    expect(etalaseUpdates.length).toBeGreaterThanOrEqual(3);
+    expect(phaseChanges.some((p) => p.phase === 'noon')).toBe(true);
+    expect(phaseChanges.some((p) => p.phase === 'evening')).toBe(true);
+    expect(phaseChanges.some((p) => p.phase === 'settlement')).toBe(true);
+    expect(fetchSpy).toHaveBeenCalled();
+
+    offStart();
+    offReact();
+    offPhase();
+    offEtalase();
+  });
+
+  it('recovers cleanly from corrupted localStorage and supports Return to Title + Continue Game mid-noon', async () => {
+    window.localStorage.setItem(STORAGE_KEY, '{corrupted json');
+
+    const serviceWaves: ServiceCustomer[][] = [];
+    const offStart = gameEventBus.on('service:start', ({ customers }) => {
+      serviceWaves.push(customers);
+    });
+
+    render(<HomePage />);
+
+    // Tidak crash, tombol Lanjutkan Permainan belum muncul
+    await screen.findByText(/Mode Demo Juri/i);
+    expect(screen.queryByRole('button', { name: /Lanjutkan Permainan/i })).toBeNull();
+
+    // Mulai Mode Penuh -> masuk Fase Siang agar TopHud interaktif tanpa modal menutupi
+    fireEvent.click(screen.getByRole('button', { name: /Mode Penuh/i }));
+    await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
+    fireEvent.click(screen.getByRole('button', { name: /Buka Lapau!/i }));
+    await waitFor(() => {
+      expect(serviceWaves.length).toBe(1);
+    });
+
+    // Klik Home di TopHud (saat Fase Siang) -> kembali ke Layar Judul tanpa hapus save
+    const homeBtn = screen.getByRole('button', { name: /Kembali ke layar judul/i });
+    fireEvent.click(homeBtn);
+
+    // Tombol Lanjutkan Permainan muncul dan memuat ulang progres Mode Penuh di Fase Siang
+    const continueBtn = await screen.findByRole('button', {
+      name: /Lanjutkan Permainan/i,
+    });
+    expect(continueBtn.textContent).toContain('Mode Penuh');
+    fireEvent.click(continueBtn);
+
+    // Saat resume langsung ke Fase Siang, service:start dipancarkan ulang setelah scene:ready
+    await waitFor(() => {
+      expect(serviceWaves.length).toBe(2);
+    });
+    expect(screen.getByText(/Dialog Spesial:/i)).toBeTruthy();
+
+    offStart();
+  });
+});

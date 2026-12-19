@@ -15,6 +15,7 @@ Daftar seluruh library open-source, model AI, aset visual/audio, dan referensi b
 | Zustand | Client state management | MIT | https://zustand.docs.pmnd.rs |
 | Zod | Validasi & clamping skema runtime | MIT | https://zod.dev |
 | Vitest | Unit & integration test runner | MIT | https://vitest.dev |
+| Plus Jakarta Sans (`next/font/google`) | Tipografi utama UI (*Warm Modern Minang*) | SIL Open Font License 1.1 | https://fonts.google.com/specimen/Plus+Jakarta+Sans |
 
 ## 2. Layanan & Model Kecerdasan Buatan (AI)
 | Nama | Kegunaan | Provider |
