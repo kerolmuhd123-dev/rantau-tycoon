@@ -3,12 +3,13 @@
  *
  * Kontrak persis mengikuti `docs/API_CONTRACT.md` §2:
  * - 5 Command (React -> Phaser): `phase:change`, `etalase:update`, `service:start`, `npc:react`, `audio:mute`.
+ *   (+ eksperimen lobby: `audio:volume`, `anim:speed` dari Pengaturan.)
  * - 3 Signal (Phaser -> React): `scene:ready`, `customer:select`, `service:complete`.
  *
  * SSR-safe: file ini TIDAK BOLEH mengimpor `phaser` agar boleh diimpor statis oleh komponen React
  * (termasuk saat prerender server). Phaser hanya dimuat dinamis di `PhaserContainer`.
  */
-import type { CustomerArchetype, DishId, GamePhase, MoodType } from '@/lib/types';
+import type { CustomerArchetype, DishId, GamePhase, MoodType, UpgradeId } from '@/lib/types';
 
 // ---------------------------------------------------------------------------
 // Payload
@@ -36,6 +37,28 @@ export interface GameCommandMap {
   'service:start': { customers: ServiceCustomer[] };
   'npc:react': { customerId: string; mood: MoodType; cashDelta: number; repDelta: number };
   'audio:mute': { muted: boolean };
+  /** Volume musik & efek suara dari Pengaturan lobby, skala 0..100. */
+  'audio:volume': { music: number; sfx: number };
+  /** Pengali kecepatan animasi scene (1 = normal). */
+  'anim:speed': { timeScale: number };
+  /** [Eksperimen Tata & Dekor] Level perabot yang dimiliki & tampilan terpasang di Lapau. */
+  'upgrades:update': {
+    owned: Partial<Record<UpgradeId, number>>;
+    displayed?: Partial<Record<UpgradeId, number>>;
+    silent?: boolean;
+  };
+  /** [Eksperimen Tata & Dekor] Lapau masuk Mode Tata & Dekor: klik/ketuk perabot untuk upgrade/edit. */
+  'renovation:start': {
+    round: number;
+    nextRound: number;
+    owned: Partial<Record<UpgradeId, number>>;
+    displayed?: Partial<Record<UpgradeId, number>>;
+    title?: string;
+  };
+  /** Keluar Mode Renovasi: Lapau kembali normal. */
+  'renovation:end': EmptyPayload;
+  /** Panel bawah React terbuka/tertutup: bila ditutup, sorotan pilihan di Lapau dilepas. */
+  'renovation:sheet': { open: boolean };
 }
 
 /** Signals: Phaser -> React. */
@@ -48,6 +71,10 @@ export interface GameSignalMap {
     scenarioId: string;
   };
   'service:complete': EmptyPayload;
+  /** Perabot yang sedang disorot kursor saat Mode Renovasi (null = tidak ada). */
+  'renovation:focus': { upgradeId: UpgradeId | null };
+  /** Pemain mengklik/mengetuk perabot: buka panel upgrade benda itu. */
+  'renovation:interact': { upgradeId: UpgradeId };
 }
 
 export type GameEventMap = GameCommandMap & GameSignalMap;
@@ -62,12 +89,20 @@ export const GAME_COMMANDS = [
   'service:start',
   'npc:react',
   'audio:mute',
+  'audio:volume',
+  'anim:speed',
+  'upgrades:update',
+  'renovation:start',
+  'renovation:end',
+  'renovation:sheet',
 ] as const satisfies readonly GameCommandName[];
 
 export const GAME_SIGNALS = [
   'scene:ready',
   'customer:select',
   'service:complete',
+  'renovation:focus',
+  'renovation:interact',
 ] as const satisfies readonly GameSignalName[];
 
 /**

@@ -27,6 +27,7 @@ import {
   STAT_MIN,
 } from './constants';
 import { clampEventEffects, clampNumber } from './schemas';
+import { NO_UPGRADE_EFFECTS, type UpgradeEffects } from './upgrades';
 import type {
   DialogueResponse,
   DishId,
@@ -158,7 +159,10 @@ export function validateDailyPlan(
   portions: Record<DishId, number>,
   prices: IngredientPriceMap,
   currentCash: number,
+  /** [Eksperimen Toko] Bonus batas porsi dari Dapur & Kompor Besar. */
+  portionCapBonus = 0,
 ): { valid: boolean; dailyIngredientCost: number; error?: string } {
+  const portionCap = MAX_PORTIONS_PER_DISH + Math.max(0, Math.floor(portionCapBonus));
   for (const id of DISH_IDS) {
     const n = portions[id];
     if (!Number.isInteger(n) || n < 0) {
@@ -183,12 +187,12 @@ export function validateDailyPlan(
       error: `Modal tidak cukup: belanja bahan 1 hari ${formatRp(dailyIngredientCost)} melebihi kas ${formatRp(currentCash)}.`,
     };
   }
-  const overCap = DISH_IDS.find((id) => portions[id] > MAX_PORTIONS_PER_DISH);
+  const overCap = DISH_IDS.find((id) => portions[id] > portionCap);
   if (overCap) {
     return {
       valid: false,
       dailyIngredientCost,
-      error: `Porsi ${DISHES[overCap].name} maksimal ${MAX_PORTIONS_PER_DISH} per hari.`,
+      error: `Porsi ${DISHES[overCap].name} maksimal ${portionCap} per hari.`,
     };
   }
   return { valid: true, dailyIngredientCost };
@@ -216,10 +220,18 @@ export function getDayOfWeekModifier(dayIndex: number): number {
 
 export function calculateDailyDemand(
   dishId: DishId,
-  ctx: { reputation: number; teamMorale: number; crowdMultiplier: number; dayIndex: number },
+  ctx: {
+    reputation: number;
+    teamMorale: number;
+    crowdMultiplier: number;
+    dayIndex: number;
+    /** [Eksperimen Toko] 1 + total bonus permintaan perabot. */
+    demandMultiplier?: number;
+  },
 ): number {
   const demand =
     DISHES[dishId].baseDemandPerDay *
+    (ctx.demandMultiplier ?? 1) *
     getReputationDemandModifier(ctx.reputation) *
     ctx.crowdMultiplier *
     getMoraleDemandModifier(ctx.teamMorale) *
@@ -235,6 +247,8 @@ export interface SimulateRoundInput {
   teamMorale: number;
   crowdMultiplier: number;
   startingCash: number;
+  /** [Eksperimen Toko] Efek perabot; default tanpa perabot. */
+  upgradeEffects?: UpgradeEffects;
 }
 
 /**
@@ -244,6 +258,7 @@ export interface SimulateRoundInput {
  */
 export function simulateRollingRound(input: SimulateRoundInput): RoundSummary {
   const { portions, prices, daysInRound, reputation, teamMorale, crowdMultiplier, startingCash } = input;
+  const { demandMultiplier, wasteReductionPct } = input.upgradeEffects ?? NO_UPGRADE_EFFECTS;
   const hpp = createEmptyDishRecord();
   for (const id of DISH_IDS) hpp[id] = calculateDishHpp(id, prices).hpp;
 
@@ -264,11 +279,20 @@ export function simulateRollingRound(input: SimulateRoundInput): RoundSummary {
     let dayRevenue = 0;
     for (const id of DISH_IDS) {
       const cooked = affordable >= 1 ? portions[id] : Math.floor(portions[id] * affordable);
-      const demand = calculateDailyDemand(id, { reputation, teamMorale, crowdMultiplier, dayIndex });
+      const demand = calculateDailyDemand(id, {
+        reputation,
+        teamMorale,
+        crowdMultiplier,
+        dayIndex,
+        demandMultiplier,
+      });
       const sold = Math.min(cooked, demand);
+      const leftover = cooked - sold;
+      // Etalase baru menjaga sebagian sisa tetap layak (tidak terbuang), tapi tidak menambah uang.
+      const savedFromWaste = Math.floor(leftover * wasteReductionPct);
       cookedPortions[id] += cooked;
       soldPortions[id] += sold;
-      wastedPortions[id] += cooked - sold;
+      wastedPortions[id] += leftover - savedFromWaste;
       dayCost += cooked * hpp[id];
       dayRevenue += sold * DISHES[id].price;
     }
@@ -410,5 +434,9 @@ export function createInitialGameState(mode: GameMode, rng: Rng = Math.random): 
     settlement: null,
     evaluation: null,
     gameOverReason: null,
+    ownedUpgrades: {},
+    equippedUpgrades: {},
+    totalUpgradeCost: 0,
+    shopVisitsUsed: 0,
   };
 }

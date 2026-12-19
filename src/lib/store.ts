@@ -20,9 +20,20 @@ import {
   MODE_CONFIG,
 } from './constants';
 import {
+  UPGRADE_CATALOG,
+  UPGRADE_IDS,
+  getOwnedLevel,
+  getUpgradeEffects,
+  isDecorAvailable,
+  isShopOpen,
+  validatePurchase,
+  type PurchaseCheck,
+} from './upgrades';
+import {
   applyDialogueResult,
   applyEventChoice,
   checkGameOver,
+  clampStat,
   createInitialGameState,
   findHighestPriceIngredient,
   findHighestWasteDish,
@@ -49,9 +60,12 @@ import type {
   LoreId,
   MatoSettlement,
   RoundSummary,
+  UpgradeId,
+  UpgradeVisualLevel,
 } from './types';
 
-export const SAVE_VERSION = 1;
+/** v2 = [Eksperimen Toko Perabot]: ownedUpgrades, totalUpgradeCost, shopVisitsUsed. v1 dimigrasikan. */
+export const SAVE_VERSION = 2;
 export const STORAGE_KEY = 'rantau-tycoon-save-v1';
 export const BEST_SCORE_KEY = 'rantau-tycoon-best-v1';
 
@@ -81,6 +95,7 @@ const settlementSchema = z.object({
   totalIngredientCost: int,
   totalFixedOpsCost: int,
   totalOtherNetRp: int,
+  totalUpgradeCost: int.optional(),
   grossProfit: int,
   zakatAmount: int,
   netProfit: int,
@@ -146,6 +161,12 @@ export const persistedGameStateSchema = z
     settlement: settlementSchema.nullable(),
     evaluation: evaluateResponseSchema.nullable(),
     gameOverReason: z.enum(GAME_OVER_REASONS).nullable(),
+    ownedUpgrades: z.partialRecord(z.enum(UPGRADE_IDS), z.union([z.literal(1), z.literal(2), z.literal(3)])),
+    equippedUpgrades: z
+      .partialRecord(z.enum(UPGRADE_IDS), z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]))
+      .default({}),
+    totalUpgradeCost: int.min(0),
+    shopVisitsUsed: int.min(0),
   })
   .refine(
     (s) => s.totalRounds === MODE_CONFIG[s.mode].totalRounds && s.round <= s.totalRounds,
@@ -199,8 +220,15 @@ function readSave(): GameState | null {
   const data: unknown = JSON.parse(raw);
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const { saveVersion, state } = data as { saveVersion?: unknown; state?: unknown };
-  if (saveVersion !== SAVE_VERSION) return null;
-  const parsed = persistedGameStateSchema.safeParse(state);
+  let candidate = state;
+  if (saveVersion === 1) {
+    // Migrasi v1 → v2: save sebelum Toko Perabot belum punya field perabot.
+    if (typeof state !== 'object' || state === null || Array.isArray(state)) return null;
+    candidate = { ...state, ownedUpgrades: {}, equippedUpgrades: {}, totalUpgradeCost: 0, shopVisitsUsed: 0 };
+  } else if (saveVersion !== SAVE_VERSION) {
+    return null;
+  }
+  const parsed = persistedGameStateSchema.safeParse(candidate);
   return parsed.success ? parsed.data : null;
 }
 
@@ -258,6 +286,7 @@ export function computeSettlement(s: GameState): MatoSettlement {
     totalIngredientCost: s.totalIngredientCost,
     totalFixedOpsCost: s.totalFixedOpsCost,
     totalOtherNetRp: s.totalOtherNetRp,
+    totalUpgradeCost: s.totalUpgradeCost,
     employees: s.employees,
     ownerSharePct: s.ownerSharePct,
   });
@@ -322,6 +351,12 @@ export interface GameActions {
   /** `true` bila save valid berhasil dipulihkan. Tidak pernah melempar error. */
   hydrateFromStorage: () => boolean;
   resetGame: () => void;
+  /** [Eksperimen Tata & Dekor] Beli level berikutnya memakai kas save aktif. */
+  buyUpgrade: (id: UpgradeId) => PurchaseCheck;
+  /** [Eksperimen Tata & Dekor] Ganti tampilan perabot ke level 0..owned tanpa mengubah bonus. */
+  setEquippedUpgrade: (id: UpgradeId, level: UpgradeVisualLevel) => boolean;
+  /** [Eksperimen Toko] Tutup toko jeda babak ini (dipertahankan untuk kompatibilitas). */
+  closeShop: () => void;
 }
 
 export type GameStore = GameState &
@@ -359,7 +394,12 @@ export const useGameStore = create<GameStore>()((set, get) => {
       if (s.phase !== 'morning') {
         return { ok: false, error: 'Rencana masak hanya bisa diatur di Fase Pagi.' };
       }
-      const check = validateDailyPlan(portions, s.marketPrices, s.cash);
+      const check = validateDailyPlan(
+        portions,
+        s.marketPrices,
+        s.cash,
+        getUpgradeEffects(s.ownedUpgrades).portionCapBonus,
+      );
       if (!check.valid) {
         return { ok: false, error: check.error ?? 'Rencana masak tidak valid.' };
       }
@@ -395,6 +435,7 @@ export const useGameStore = create<GameStore>()((set, get) => {
       const s = get();
       if (s.phase !== 'noon') return null;
       const daysInRound = getDaysInRound(s.mode, s.round);
+      const upgradeEffects = getUpgradeEffects(s.ownedUpgrades);
       const summary = simulateRollingRound({
         portions: s.dailyPlan,
         prices: s.marketPrices,
@@ -403,9 +444,13 @@ export const useGameStore = create<GameStore>()((set, get) => {
         teamMorale: s.teamMorale,
         crowdMultiplier: s.crowdMultiplier,
         startingCash: s.cash,
+        upgradeEffects,
       });
       const next: GameState = {
         ...s,
+        // Efek perabot per babak (Lampu, Lantai, Kipas) diterapkan sekali di akhir babak.
+        reputation: clampStat(s.reputation + upgradeEffects.reputationPerRound),
+        teamMorale: clampStat(s.teamMorale + upgradeEffects.moralePerRound),
         cash: summary.endingCash,
         day: s.day + daysInRound,
         totalSalesRevenue: s.totalSalesRevenue + summary.totalSalesRevenue,
@@ -500,6 +545,43 @@ export const useGameStore = create<GameStore>()((set, get) => {
     resetGame: () => {
       clearSave();
       set({ ...createTitleState(), bestNetProfit: readBestScore() });
+    },
+
+    buyUpgrade: (id) => {
+      const s = get();
+      if (!isDecorAvailable(s.phase)) {
+        return { ok: false, reason: 'Mulai permainan terlebih dahulu untuk menata & meng-upgrade Lapau.' };
+      }
+      const check = validatePurchase(id, s.ownedUpgrades, s.cash);
+      if (!check.ok) return check;
+      commit({
+        cash: s.cash - check.price,
+        totalUpgradeCost: s.totalUpgradeCost + check.price,
+        ownedUpgrades: { ...s.ownedUpgrades, [id]: check.level },
+        equippedUpgrades: { ...s.equippedUpgrades, [id]: check.level },
+        decisionLog: [
+          ...s.decisionLog,
+          logEntry(s, s.phase, `Membeli ${UPGRADE_CATALOG[id].name} Lv${check.level} (${formatRp(check.price)})`),
+        ],
+      });
+      return check;
+    },
+
+    setEquippedUpgrade: (id, level) => {
+      const s = get();
+      if (!isDecorAvailable(s.phase)) return false;
+      const ownedLevel = getOwnedLevel(id, s.ownedUpgrades);
+      if (level < 0 || level > ownedLevel) return false;
+      commit({
+        equippedUpgrades: { ...s.equippedUpgrades, [id]: level },
+      });
+      return true;
+    },
+
+    closeShop: () => {
+      const s = get();
+      if (!isShopOpen(s)) return;
+      commit({ shopVisitsUsed: s.shopVisitsUsed + 1 });
     },
   };
 });

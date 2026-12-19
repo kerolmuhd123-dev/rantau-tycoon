@@ -75,6 +75,8 @@ export interface MorningModalProps {
     currentCash: number,
   ) => DailyPlanValidation;
   onSubmit: (portions: Record<DishId, number>) => void;
+  /** [Eksperimen Toko] Batas porsi per lauk (naik dengan Dapur & Kompor Besar). */
+  maxPortionsPerDish?: number;
 }
 
 function formatRupiah(amount: number): string {
@@ -142,6 +144,7 @@ function buildRecommendedPortions(crowdMultiplier: number): Record<DishId, numbe
 function resolveInitialPortions(
   initialPortions: Record<DishId, number> | undefined,
   crowdMultiplier: number,
+  portionCap: number = MAX_PORTIONS_PER_DISH,
 ): Record<DishId, number> {
   if (initialPortions) {
     const hasPositive = DISH_IDS.some((id) => (initialPortions[id] ?? 0) > 0);
@@ -150,7 +153,7 @@ function resolveInitialPortions(
       for (const id of DISH_IDS) {
         cloned[id] = Math.max(
           0,
-          Math.min(MAX_PORTIONS_PER_DISH, Math.round(initialPortions[id] ?? 0)),
+          Math.min(portionCap, Math.round(initialPortions[id] ?? 0)),
         );
       }
       return cloned;
@@ -199,9 +202,10 @@ function MorningModalBody({
   calculateDishHpp = defaultCalculateDishHpp,
   validateDailyPlan = defaultValidateDailyPlan,
   onSubmit,
+  maxPortionsPerDish = MAX_PORTIONS_PER_DISH,
 }: MorningModalBodyProps) {
   const [portions, setPortions] = useState<Record<DishId, number>>(() =>
-    resolveInitialPortions(initialPortions, crowdMultiplier),
+    resolveInitialPortions(initialPortions, crowdMultiplier, maxPortionsPerDish),
   );
 
   const dishMetrics = useMemo(() => {
@@ -231,7 +235,7 @@ function MorningModalBody({
   const endDay = Math.min(TOTAL_DAYS, day + daysInRound);
 
   const updatePortion = (dishId: DishId, nextValue: number) => {
-    const clamped = Math.max(0, Math.min(MAX_PORTIONS_PER_DISH, Math.round(nextValue)));
+    const clamped = Math.max(0, Math.min(maxPortionsPerDish, Math.round(nextValue)));
     setPortions((prev) => ({ ...prev, [dishId]: clamped }));
   };
 
@@ -459,7 +463,7 @@ function MorningModalBody({
                           variant="outline"
                           size="icon-xs"
                           onClick={() => updatePortion(dishId, count + 5)}
-                          disabled={count >= MAX_PORTIONS_PER_DISH}
+                          disabled={count >= maxPortionsPerDish}
                           aria-label={`Tambah 5 porsi ${dish.name}`}
                           className="border-[#E7E0D6] bg-[#FAF8F5] hover:bg-[#F5EFE6]"
                         >
@@ -479,7 +483,7 @@ function MorningModalBody({
                       aria-label={`Porsi harian ${dish.name}`}
                       value={[count]}
                       min={0}
-                      max={MAX_PORTIONS_PER_DISH}
+                      max={maxPortionsPerDish}
                       step={1}
                       onValueChange={(val) => {
                         const next = Array.isArray(val) ? val[0] : val;
@@ -490,7 +494,7 @@ function MorningModalBody({
                       className="[&_[data-slot=slider-range]]:bg-[#8B1E1E] [&_[data-slot=slider-thumb]]:border-[#8B1E1E]"
                     />
                     <span className="w-7 text-right text-[10px] text-[#57534E] tabular-nums">
-                      {MAX_PORTIONS_PER_DISH}
+                      {maxPortionsPerDish}
                     </span>
                   </div>
                 </div>

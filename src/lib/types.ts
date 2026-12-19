@@ -143,6 +143,8 @@ export interface MatoSettlement {
   totalIngredientCost: number;
   totalFixedOpsCost: number;
   totalOtherNetRp: number;
+  /** Biaya Investasi Usaha (0 bila tidak ada belanja perabot). */
+  totalUpgradeCost?: number;
   grossProfit: number;
   zakatAmount: number;
   netProfit: number;
@@ -363,4 +365,19 @@ export interface GameState {
   settlement: MatoSettlement | null;
   evaluation: EvaluateResponse | null;
   gameOverReason: GameOverReason | null;
+
+  /** Level perabot tertinggi yang dimiliki (1..3), direset tiap permainan baru. */
+  ownedUpgrades: OwnedUpgrades;
+  /** Level tampilan perabot yang sedang dipasang (0..owned). */
+  equippedUpgrades: EquippedUpgrades;
+  /** Total belanja perabot — "Biaya Investasi Usaha", mengurangi grossProfit. */
+  totalUpgradeCost: number;
+  /** Berapa kali toko jeda babak sudah dibuka/ditutup. */
+  shopVisitsUsed: number;
 }
+
+export type UpgradeId = 'meja_kursi' | 'dapur' | 'etalase' | 'lampu' | 'kipas' | 'lantai';
+export type UpgradeLevel = 1 | 2 | 3;
+export type UpgradeVisualLevel = 0 | 1 | 2 | 3;
+export type OwnedUpgrades = Partial<Record<UpgradeId, UpgradeLevel>>;
+export type EquippedUpgrades = Partial<Record<UpgradeId, UpgradeVisualLevel>>;
