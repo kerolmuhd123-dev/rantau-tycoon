@@ -62,7 +62,7 @@ describe('generateStructuredJson', () => {
     await expect(call()).resolves.toEqual({ title: 'Saudagar', score: 100 });
 
     const req = mocks.generateContent.mock.calls[0][0];
-    expect(req.model).toBe('gemini-2.5-flash');
+    expect(req.model).toBe('gemini-3.5-flash-lite');
     expect(req.contents).toBe('Nilai pemain.');
     expect(req.config.systemInstruction).toBe('Kamu adalah Mamak.');
     expect(req.config.responseMimeType).toBe('application/json');
@@ -73,11 +73,11 @@ describe('generateStructuredJson', () => {
   });
 
   it('honours GEMINI_MODEL', async () => {
-    vi.stubEnv('GEMINI_MODEL', 'gemini-2.5-flash-lite');
-    expect(getGeminiModel()).toBe('gemini-2.5-flash-lite');
+    vi.stubEnv('GEMINI_MODEL', 'gemini-3.5-flash');
+    expect(getGeminiModel()).toBe('gemini-3.5-flash');
     mocks.generateContent.mockResolvedValue({ text: '{"title":"A","score":1}' });
     await call();
-    expect(mocks.generateContent.mock.calls[0][0].model).toBe('gemini-2.5-flash-lite');
+    expect(mocks.generateContent.mock.calls[0][0].model).toBe('gemini-3.5-flash');
   });
 
   it('accepts JSON wrapped in markdown fences', async () => {

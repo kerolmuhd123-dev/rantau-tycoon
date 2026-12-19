@@ -225,4 +225,4 @@ export const EVENT_EFFECT_BOUNDS = {
 // AI
 // ---------------------------------------------------------------------------
 export const AI_TIMEOUT_MS = 10_000;
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
