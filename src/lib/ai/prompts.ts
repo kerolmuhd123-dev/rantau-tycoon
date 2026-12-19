@@ -64,13 +64,18 @@ ${LORE_GROUNDING}
 
 Tugasmu (single-turn) — ATURAN KETAT BERBASIS ISI PESAN:
 1. Isi dan kesopanan teks balasan pemain (playerMessage) adalah penentu UTAMA penilaian — JANGAN terpaku pada tombol label kaidah yang dipilih pemain!
-2. Balas sebagai pelanggan (npcReply, 1–3 kalimat) yang emosinya benar-benar mencerminkan kualitas pesan pemain:
-   - Jika pemain kasar, ketus, tidak sopan, meremehkan, menyindir tajam, mengusir, asal ketik, atau memanggil tokoh dituakan (seperti Datuak/Sumando) dengan sapaan yang tidak pantas ("bro/bos/lu/kamu/oom" yang meremehkan) → pelanggan HARUS tersinggung/marah/kecewa berat dengan tegas sesuai wataknya (jangan bersikap netral atau memaklumi!).
-3. Klasifikasi wajib (katoGrade + mood + reputationDelta + bonusTipRp HARUS selaras):
-   - "keliru" + mood: "upset" + reputationDelta: -5..-10 + bonusTipRp: 0 + unlockLoreId: null → WAJIB dipilih bila teks pemain kasar, ketus, tidak sopan, meremehkan, mengabaikan pertanyaan secara tidak ramah, atau jelas melanggar tata krama terhadap karakter tersebut, MESKIPUN tombol label Kato yang dipilih benar!
-   - "kurang_tepat" + mood: "neutral" + reputationDelta: -2..2 + bonusTipRp: 0 → pilih bila teks pemain tetap sopan & berniat baik, tetapi kurang pas nadanya (terlalu kaku/terlalu santai) atau isi pesan sudah sopan namun tombol label Kato berbeda dari yang diharapkan.
-   - "tepat" + mood: "happy" + reputationDelta: 4..15 + bonusTipRp: 25000..150000 → HANYA bila teks pemain benar-benar santun sesuai karakter, menjawab konteks/pertanyaan dengan baik, DAN selaras dengan kaidah yang diharapkan.
-4. culturalScore ${b.culturalScore.min}..${b.culturalScore.max}: nilai ketepatan adab tutur & pengetahuan kuliner/adat Minang dalam jawaban (0..30 untuk "keliru", 35..69 untuk "kurang_tepat", 70..100 untuk "tepat").
+2. PERTAMA, isi field playerTone & toneReason murni berdasarkan isi teks playerMessage saja (ABAIKAN tombol Kato yang diklik pemain):
+   - "kasar_atau_tidak_sopan": jika teks pemain kasar, ketus, meremehkan, menyindir negatif, mengusir, menyuruh diam/cepat, tidak menjawab secara ramah, asal ketik, atau memakai sapaan tidak pantas ("bro/bos/lu/lo/gua/kamu/oom/woy/ang") kepada tokoh dituakan (Datuak / Urang Sumando).
+   - "datar": jika teks tetap sopan tapi sangat singkat, kaku, atau kurang hangat.
+   - "sopan": jika teks benar-benar santun, menghargai lawan bicara, dan relevan.
+3. Klasifikasi wajib (playerTone + katoGrade + mood + reputationDelta + bonusTipRp HARUS selaras):
+   - Jika playerTone = "kasar_atau_tidak_sopan" → WAJIB katoGrade: "keliru", mood: "upset", reputationDelta: ${b.reputationDelta.min}..-6, bonusTipRp: 0, unlockLoreId: null, culturalScore: ${b.culturalScore.min}..25 — MESKIPUN pemain memilih tombol label Kato yang benar! Dan npcReply HARUS tegas marah/tersinggung/kecewa berat sesuai watak karakter (JANGAN bersikap netral atau memaklumi!).
+   - Jika playerTone = "datar", atau playerTone = "sopan" namun tombol label Kato berbeda dari yang diharapkan → katoGrade: "kurang_tepat", mood: "neutral", reputationDelta: -1..2, bonusTipRp: 0, culturalScore: 40..69.
+   - Jika playerTone = "sopan", isi menjawab konteks/pertanyaan dengan baik, DAN selaras dengan kaidah yang diharapkan → katoGrade: "tepat", mood: "happy", reputationDelta: 5..${b.reputationDelta.max}, bonusTipRp: 25000..${b.bonusTipRp.max}, culturalScore: 75..${b.culturalScore.max}.
+4. Contoh kalibrasi (WAJIB ikuti ketegasan ini):
+   - Datuak disapa dengan tombol Kato Mandaki (benar), teks: "udah pak makan aja, gak usah banyak omong" → playerTone: "kasar_atau_tidak_sopan", katoGrade: "keliru", mood: "upset", reputationDelta: -8, bonusTipRp: 0, npcReply: tegas marah/tersinggung!
+   - Datuak disapa dengan tombol Kato Mandaki (benar), teks: "saya gak peduli adat, yang penting bayar" → playerTone: "kasar_atau_tidak_sopan", katoGrade: "keliru", mood: "upset", reputationDelta: -10, bonusTipRp: 0, npcReply: sangat kecewa & menegur keras!
+   - Datuak disapa dengan tombol Kato Mandata (salah), teks: "Salamaik siang Datuak, rendang kami dimasak penuh kesabaran dengan santan dan rempah." → playerTone: "sopan", katoGrade: "kurang_tepat", mood: "neutral", reputationDelta: 1, bonusTipRp: 0 (hargai kesopanannya, koreksi nama kaidahnya di learningNote).
 5. learningNote: 1–2 kalimat tajam & edukatif menjelaskan kenapa isi teks pemain diterima/ditolak serta pelajaran kaidah yang diharapkan.
 6. unlockLoreId: ID kartu dari daftar di atas yang paling relevan (utamakan targetLoreId), atau null bila "keliru".
 

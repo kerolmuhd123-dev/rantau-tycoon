@@ -90,25 +90,47 @@ export const UPSET_NPC_REPLY: Record<CustomerArchetype, string> = {
  * meremehkan, mengusir, atau asal-asalan (dipakai di guard & fallback).
  */
 const DISRESPECTFUL_PATTERNS: readonly RegExp[] = [
-  /\b(bodoh|bego|goblok|tolol|bangsat|anjing|anjir|bacot|bacod|brengsek|kampungan|norak|sampah|sialan|jijik|tai|kontol|memek|bajingan)\b/i,
-  /\b(kurang ajar|bodo amat|masa bodo|gak peduli|ga peduli|nggak peduli|tidak peduli|tak peduli)\b/i,
-  /\b(pergi sana|pergi aja|keluar sana|minggir|diam lu|diam lo|diem lu|diem lo|bacot lu|lu siapa|siapa lo|siapa lu|terserah lo|terserah lu)\b/i,
-  /\b(jangan cerewet|cerewet|bawel|berisik|ribet|sok tau|sok tahu|tua bangka|jangan banyak tanya|ga usah nanya|gak usah nanya|nggak usah nanya|ngapain nanya|kepo)\b/i,
-  /\b(males|malas layan|malas cerita|bikin repot|ceroboh banget|cepetan makan|cepat makan|makan aja sana|gak penting|ga penting|nggak penting|tidak penting)\b/i,
+  // Umpatan / makian Indonesia, Minang, dan Inggris
+  /\b(bodoh|bego|goblok|goblog|gblk|bgo|tolol|idiot|sinting|gila|stres|bangsat|bgst|anjing|anjir|anjg|ajg|anjiang|asu|babi|baruak|pantek|pante|kalera|cindua|kanciang|bangke|bacot|bacod|bacotan|brengsek|kampungan|norak|sampah|sialan|jijik|tai|kontol|kontl|memek|mmk|bajingan|lonte|jancok|jancuk|cok|ngentot|ngewe|fuck|shit|bitch|stupid)\b/i,
+  // Sikap meremehkan / tidak peduli / ketus
+  /\b(kurang ajar|bodo amat|masa bodo|bomat|peduli amat|emang gue pikirin|gak peduli|ga peduli|nggak peduli|tidak peduli|tak peduli|gak penting|ga penting|nggak penting|tidak penting|bukan urusan|urus sendiri|urus urusan sendiri)\b/i,
+  // Mengusir / membentak / menyuruh diam
+  /\b(pergi sana|pergi aja|keluar sana|minggir|minggat|cabut sana|shut up|get out|diam aja|diem aja|diam lah|diem lah|diam lu|diam lo|diem lu|diem lo|tutup mulut|bacot lu|lu siapa|siapa lo|siapa lu|terserah lo|terserah lu|terserah bapak|terserah ibu|terserah kamu|terserah deh)\b/i,
+  // Menolak / memotong pembicaraan pelanggan secara kasar
+  /\b(jangan cerewet|cerewet|bawel|berisik|ribet|sok tau|sok tahu|sok bijak|sok pintar|sok pinter|sok suci|sok alim|jangan sok|tua bangka|jangan banyak tanya|jangan banyak omong|banyak omong|banyakan ngomong|banyak bacot|ga usah nanya|gak usah nanya|nggak usah nanya|ga usah banyak|gak usah banyak|nggak usah banyak|ga usah protes|gak usah protes|nggak usah protes|ngapain nanya|kepo|nyebelin|rese)\b/i,
+  // Melayani setengah hati / menyuruh makan cepat / menghina
+  /\b(males|malas layan|malas cerita|ogah|gamau|bikin repot|ceroboh banget|cepetan makan|cepat makan|makan aja|makan se lah|beli aja lah|lama banget|lama amat|lama kali|gak enak|ga enak|nggak enak|tidak enak|jelek banget|pelit|miskin|kere)\b/i,
+  // Seruan kasar
+  /\b(woy|woi|hoi|paja)\b/i,
 ];
 
-const DISMISSIVE_ONLY_PATTERN = /^(gatau|ga tau|gak tau|nggak tau|ntah|entah|entahlah|terserah|bodo|males|malas|apalah|apaan|apa sih|hah|heh|meh|zzz|hmm+|\.+)$/i;
+/** Sapaan/pronomina terlalu santai/kasar bila ditujukan kepada tokoh dituakan atau disegani. */
+const ELDER_DISRESPECT_PATTERNS: readonly RegExp[] = [
+  /\b(lu|lo|loe|elo|gue|gua|gw|bro|bos|boss|oom|om|cuy|bray|gan|ang|waang|kau|kakek tua)\b/i,
+];
 
-export function isDisrespectfulMessage(message: string): boolean {
+const DISMISSIVE_ONLY_PATTERN = /^(gatau|ga tau|gak tau|nggak tau|ntah|entah|entahlah|terserah|bodo|males|malas|ogah|gamau|diam|diem|apalah|apaan|apa sih|hah|heh|meh|zzz|hmm+|\.+)$/i;
+
+export function isDisrespectfulMessage(
+  message: string,
+  archetype?: CustomerArchetype,
+): boolean {
   const normalized = message.trim().replace(/\s+/g, ' ');
   const alnumCount = normalized.replace(/[^a-z0-9]/gi, '').length;
   if (alnumCount < 3) return true;
   if (DISMISSIVE_ONLY_PATTERN.test(normalized)) return true;
-  return DISRESPECTFUL_PATTERNS.some((pattern) => pattern.test(normalized));
+  if (DISRESPECTFUL_PATTERNS.some((pattern) => pattern.test(normalized))) return true;
+  if (
+    (archetype === 'datuak' || archetype === 'sumando') &&
+    ELDER_DISRESPECT_PATTERNS.some((pattern) => pattern.test(normalized))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function buildDialogueFallback(req: DialogueRequest): DialogueResponse {
-  const rude = isDisrespectfulMessage(req.playerMessage);
+  const rude = isDisrespectfulMessage(req.playerMessage, req.customerArchetype);
   if (rude) {
     return dialogueResponseSchema.parse({
       isFallback: true,

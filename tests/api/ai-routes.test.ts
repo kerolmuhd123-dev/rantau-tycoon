@@ -6,7 +6,7 @@ vi.mock('@/lib/ai/gemini', async (importOriginal) => ({
   generateStructuredJson: vi.fn(),
 }));
 
-import { generateStructuredJson, AiTimeoutError } from '@/lib/ai/gemini';
+import { generateStructuredJson, AiTimeoutError, toGeminiJsonSchema } from '@/lib/ai/gemini';
 import { POST as dialoguePOST } from '@/app/api/ai/dialogue/route';
 import { POST as dialogueOpeningPOST } from '@/app/api/ai/dialogue-opening/route';
 import { POST as eventPOST } from '@/app/api/ai/event/route';
@@ -17,6 +17,9 @@ import {
   eventResponseSchema,
   evaluateResponseSchema,
 } from '@/lib/schemas';
+import {
+  dialogueAiSchema,
+} from '@/lib/ai/guards';
 import {
   buildDialogueFallback,
   buildDialogueOpeningFallback,
@@ -123,6 +126,8 @@ afterEach(() => {
 describe('POST /api/ai/dialogue', () => {
   it('test_dialogue_live_success_returns_isFallback_false', async () => {
     mockedGemini.mockResolvedValue({
+      playerTone: 'sopan',
+      toneReason: 'Pemain menyapa Datuak dengan hormat dan menjawab pertanyaan rendang.',
       npcReply: 'Elok bana tutur anak mudo ko.',
       katoGrade: 'tepat',
       culturalScore: 92,
@@ -138,12 +143,52 @@ describe('POST /api/ai/dialogue', () => {
     const body = await res.json();
     expect(dialogueResponseSchema.parse(body)).toEqual(body);
     expect(body).toMatchObject({ isFallback: false, katoGrade: 'tepat', unlockLoreId: 'lore-rendang' });
+    // Field internal playerTone / toneReason tidak bocor ke respons API publik.
+    expect('playerTone' in body).toBe(false);
+    expect('toneReason' in body).toBe(false);
 
     const opts = mockedGemini.mock.calls[0][0];
     expect(opts.timeoutMs).toBe(10_000);
     expect(opts.systemPrompt).toContain('lore-rendang');
     expect(opts.systemPrompt).toContain('Mandaki');
     expect(opts.userPrompt).toContain(dialogueReq.playerMessage);
+
+    // Pastikan skema AI menilai playerTone & mood SEBELUM menghasilkan npcReply, dan valid untuk Gemini responseJsonSchema.
+    const keys = Object.keys(dialogueAiSchema.shape);
+    expect(keys.indexOf('playerTone')).toBeLessThan(keys.indexOf('npcReply'));
+    expect(keys.indexOf('mood')).toBeLessThan(keys.indexOf('npcReply'));
+    expect(toGeminiJsonSchema(dialogueAiSchema).type).toBe('object');
+  });
+
+  it('forces upset/keliru when AI sets playerTone=kasar_atau_tidak_sopan even if AI hedged neutral with right Kato', async () => {
+    mockedGemini.mockResolvedValue({
+      playerTone: 'kasar_atau_tidak_sopan',
+      toneReason: 'Nada bicara pemain meremehkan tamu tua.',
+      npcReply: 'Hmm baiklah, saya tunggu saja.',
+      katoGrade: 'kurang_tepat',
+      culturalScore: 55,
+      mood: 'neutral',
+      reputationDelta: 0,
+      bonusTipRp: 0,
+      learningNote: 'Gunakan tutur yang lebih halus.',
+      unlockLoreId: 'lore-rendang',
+    });
+
+    const res = await post(dialoguePOST, {
+      ...dialogueReq,
+      chosenKatoStyle: 'mandaki',
+      playerMessage: 'Nanti saya antar, santai dulu ya pak jangan ngatur.',
+    });
+    const body = await res.json();
+    expect(body).toMatchObject({
+      isFallback: false,
+      katoGrade: 'keliru',
+      mood: 'upset',
+      bonusTipRp: 0,
+      unlockLoreId: null,
+    });
+    expect(body.reputationDelta).toBeLessThanOrEqual(-6);
+    expect(body.npcReply).not.toBe('Hmm baiklah, saya tunggu saja.');
   });
 
   it('clamps out-of-range AI numbers even if the client returns raw values', async () => {
@@ -538,6 +583,35 @@ describe('contextual fallbacks', () => {
       unlockLoreId: null,
     });
     expect(rudeRightTag.reputationDelta).toBeLessThanOrEqual(-5);
+
+    // Variasi kata tidak sopan Indonesia/Minang + sapaan tak pantas ke Datuak meski pilih Kato Mandaki
+    for (const msg of [
+      'udah pak makan aja, gak usah banyak omong',
+      'woy pak, diam aja lah lama banget',
+      'halo bos, lu mau makan apa sih',
+      'pantek ang, makan se lah',
+      'terserah bapak deh, bukan urusan saya',
+      'enak gak enak ya beli aja lah pak, gak usah protes',
+    ]) {
+      const out = buildDialogueFallback({
+        ...dialogueReq,
+        customerArchetype: 'datuak',
+        expectedKatoStyle: 'mandaki',
+        chosenKatoStyle: 'mandaki',
+        playerMessage: msg,
+      });
+      expect(out, `Expected upset for: ${msg}`).toMatchObject({
+        katoGrade: 'keliru',
+        mood: 'upset',
+        bonusTipRp: 0,
+        unlockLoreId: null,
+      });
+      expect(out.reputationDelta).toBeLessThanOrEqual(-6);
+    }
+
+    // "bro" santun kepada mahasiswa TIDAK dianggap kasar, tetapi kepada Datuak dianggap tidak pantas
+    expect(isDisrespectfulMessage('Siap bro, langsung aku siapin ya!', 'mahasiswa')).toBe(false);
+    expect(isDisrespectfulMessage('Siap bro, langsung aku siapin ya!', 'datuak')).toBe(true);
   });
 
   it('dialogue fallback is valid for every archetype and kato combination', () => {

@@ -2,7 +2,15 @@
  * Guard deterministik pasca-AI: menegakkan aturan permainan yang tidak boleh
  * diserahkan ke model, lalu memvalidasi ulang dengan skema Zod (idempoten).
  */
+import { z } from 'zod';
 import {
+  DIALOGUE_BOUNDS,
+  KATO_GRADES,
+  LORE_IDS,
+  MOOD_TYPES,
+} from '@/lib/constants';
+import {
+  clampNumber,
   dialogueOpeningResponseSchema,
   dialogueResponseSchema,
   eventResponseSchema,
@@ -23,40 +31,83 @@ import type {
   LoreId,
 } from '@/lib/types';
 
-/** Skema keluaran model (tanpa `isFallback`, yang diisi server). */
-export const dialogueAiSchema = dialogueResponseSchema.omit({ isFallback: true });
+/**
+ * Skema keluaran model `/api/ai/dialogue` — urutan field SENGAJA menempatkan
+ * penilaian `playerTone`, `toneReason`, `katoGrade`, dan `mood` SEBELUM `npcReply`
+ * agar model (`thinkingBudget: 0`) menilai kesopanan teks pemain terlebih dulu
+ * sebelum menulis balasan NPC (mencegah bias balasan netral/terlalu ramah).
+ * `playerTone` dan `toneReason` dibuang oleh `finalizeDialogue` sebelum dikirim ke klien.
+ */
+export const dialogueAiSchema = z.object({
+  playerTone: z
+    .enum(['sopan', 'datar', 'kasar_atau_tidak_sopan'])
+    .describe(
+      'Nilai murni dari teks playerMessage saja (ABAIKAN tombol Kato): sopan, datar, atau kasar_atau_tidak_sopan.',
+    ),
+  toneReason: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('Alasan singkat 1 kalimat kenapa isi teks pemain masuk kategori playerTone tersebut.'),
+  katoGrade: z.enum(KATO_GRADES),
+  mood: z.enum(MOOD_TYPES),
+  culturalScore: z
+    .number()
+    .transform((v) => clampNumber(v, DIALOGUE_BOUNDS.culturalScore)),
+  reputationDelta: z
+    .number()
+    .transform((v) => clampNumber(v, DIALOGUE_BOUNDS.reputationDelta)),
+  bonusTipRp: z
+    .number()
+    .transform((v) => clampNumber(v, DIALOGUE_BOUNDS.bonusTipRp)),
+  npcReply: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('Balasan pelanggan sesuai mood (jika mood=upset WAJIB tegas marah/tersinggung/kecewa berat!).'),
+  learningNote: z.string().trim().min(1),
+  unlockLoreId: z.enum(LORE_IDS).nullable().catch(null),
+});
+
 export const dialogueOpeningAiSchema = dialogueOpeningResponseSchema.omit({ isFallback: true });
 export const eventAiSchema = eventResponseSchema.omit({ isFallback: true });
 export const evaluateAiSchema = evaluateResponseSchema.omit({ isFallback: true });
 
 /**
- * - Validasi + clamp ulang keluaran AI.
- * - Isi pesan kasar/tidak sopan ATAU `keliru` ATAU `mood: 'upset'` → konsisten
+ * - Validasi + clamp ulang keluaran AI dan buang field internal (`playerTone`, `toneReason`).
+ * - Isi pesan kasar/tidak sopan (`isDisrespectfulMessage` ATAU `playerTone === 'kasar_atau_tidak_sopan'`)
+ *   ATAU `katoGrade === 'keliru'` ATAU `mood === 'upset'` → konsisten
  *   `katoGrade: 'keliru'`, `mood: 'upset'`, tanpa kartu, tanpa tip, penalti reputasi tegas.
  * - `kurang_tepat` → tidak boleh `mood: 'happy'`.
  * - Selain `keliru`, `unlockLoreId` kosong → default ke `targetLoreId` bila belum terbuka.
  */
 export function finalizeDialogue(raw: unknown, req: DialogueRequest): DialogueResponse {
-  const ai = dialogueResponseSchema.parse({ ...(raw as object), isFallback: false });
-  const rude = isDisrespectfulMessage(req.playerMessage);
+  const rawObj = (raw ?? {}) as Record<string, unknown>;
+  const aiTone = rawObj.playerTone === 'kasar_atau_tidak_sopan';
+  const ai = dialogueResponseSchema.parse({ ...rawObj, isFallback: false });
+  const rude = isDisrespectfulMessage(req.playerMessage, req.customerArchetype);
+  const disrespectful = rude || aiTone;
 
-  if (rude || ai.katoGrade === 'keliru' || ai.mood === 'upset') {
-    return {
+  if (disrespectful || ai.katoGrade === 'keliru' || ai.mood === 'upset') {
+    return dialogueResponseSchema.parse({
       ...ai,
-      npcReply: rude && ai.mood !== 'upset' ? UPSET_NPC_REPLY[req.customerArchetype] : ai.npcReply,
+      npcReply:
+        disrespectful && ai.mood !== 'upset'
+          ? UPSET_NPC_REPLY[req.customerArchetype]
+          : ai.npcReply,
       katoGrade: 'keliru',
       mood: 'upset',
-      culturalScore: rude ? Math.min(25, ai.culturalScore) : Math.min(45, ai.culturalScore),
+      culturalScore: disrespectful ? Math.min(25, ai.culturalScore) : Math.min(45, ai.culturalScore),
       unlockLoreId: null,
       bonusTipRp: 0,
-      reputationDelta: Math.min(rude ? -6 : -4, ai.reputationDelta),
-    };
+      reputationDelta: Math.min(disrespectful ? -6 : -4, ai.reputationDelta),
+    });
   }
 
   const mood = ai.katoGrade === 'kurang_tepat' && ai.mood === 'happy' ? 'neutral' : ai.mood;
   const unlocked = new Set<LoreId>(req.unlockedLoreIds);
   const unlockLoreId = ai.unlockLoreId ?? (unlocked.has(req.targetLoreId) ? null : req.targetLoreId);
-  return { ...ai, mood, unlockLoreId };
+  return dialogueResponseSchema.parse({ ...ai, mood, unlockLoreId });
 }
 
 /**

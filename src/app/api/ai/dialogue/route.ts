@@ -20,7 +20,7 @@ export async function POST(request: Request): Promise<Response> {
       ...buildDialoguePrompts(req),
       schema: dialogueAiSchema,
       timeoutMs: AI_TIMEOUT_MS,
-      temperature: 0.7,
+      temperature: 0.3,
     });
     return jsonOk(finalizeDialogue(raw, req));
   } catch (error) {
