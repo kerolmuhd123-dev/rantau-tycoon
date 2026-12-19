@@ -41,6 +41,18 @@ import {
   type UpgradeVisualLayer,
 } from '@/game/upgrade-visuals';
 import { generateUpgradeTextures } from '@/game/upgrade-textures';
+import {
+  createInitialPlayerState,
+  GROWTOPIA_WORLD,
+  isEditableElement,
+  pickBestInteractable,
+  pickDishToPickup,
+  stepGrowtopiaPlayer,
+  type GrowtopiaInput,
+  type GrowtopiaPlayerState,
+  type InteractableCandidate,
+} from '@/game/growtopia-movement';
+import { generatePlayerTextures, PLAYER_TEXTURE_KEYS } from '@/game/player-texture';
 
 // ---------------------------------------------------------------------------
 // Tata letak (koordinat mengikuti public/assets/bg/lapau-interior.png 960x540)
@@ -101,6 +113,31 @@ const PLATE_STEP = 6;
 const MAX_PLATE_STACK = 5;
 const PORTIONS_PER_PLATE = 10;
 
+const ETALASE_SLOT_X: Record<DishId, number> = {
+  rendang: ETALASE_X0,
+  dendeng: ETALASE_X0 + ETALASE_GAP,
+  tunjang: ETALASE_X0 + ETALASE_GAP * 2,
+  ayam_pop: ETALASE_X0 + ETALASE_GAP * 3,
+  kakap: ETALASE_X0 + ETALASE_GAP * 4,
+};
+
+const DISH_SHORT_NAMES: Record<DishId, string> = {
+  rendang: 'Rendang',
+  dendeng: 'Dendeng',
+  tunjang: 'Tunjang',
+  ayam_pop: 'Ayam Pop',
+  kakap: 'Kakap',
+};
+
+const DIRTY_PLATE_AUTO_CLEAR_MS = 8500;
+const PALUNG_PREP_DELAY_MS = 1250;
+
+const STAFF_GREETINGS: Record<'koki' | 'kasir' | 'palung', readonly string[]> = {
+  koki: ['Randang lagi harum, Bos!', 'Kuali panas, lauk siap saji!', 'Bumbu pas, pelanggan pasti suko!'],
+  kasir: ['Kas tercatat rapi, Bos!', 'Semangat kongsi 100 hari!', 'Catatan mato aman terkendali!'],
+  palung: ['Siap bantu antar piring!', 'Kompak awak melayani, Bos!', 'Meja mana lagi, Bos?'],
+};
+
 // ---------------------------------------------------------------------------
 // Tempo animasi
 // ---------------------------------------------------------------------------
@@ -159,6 +196,7 @@ type CustomerStatus = 'arriving' | 'seated' | 'eating' | 'reacting' | 'leaving' 
 type DialogueStatus = 'none' | 'pending' | 'selected' | 'reacted';
 
 interface Seat extends SeatLayout {
+  seatIndex: number;
   occupant: CustomerActor | null;
 }
 
@@ -171,8 +209,28 @@ interface CustomerActor {
   served: boolean;
   bang?: Phaser.GameObjects.Image;
   bangTween?: Phaser.Tweens.Tween;
+  orderBubble?: Phaser.GameObjects.Container;
+  orderBubbleBg?: Phaser.GameObjects.Rectangle;
+  orderBubbleTween?: Phaser.Tweens.Tween;
   dishOnTable?: Phaser.GameObjects.Image;
   reopenTimer?: Phaser.Time.TimerEvent;
+}
+
+interface DirtyPlate {
+  seatIndex: number;
+  table: Point;
+  sprite: Phaser.GameObjects.Image;
+  spark: Phaser.GameObjects.Text;
+  sparkTween: Phaser.Tweens.Tween;
+  timer: Phaser.Time.TimerEvent;
+}
+
+interface ResolvedInteractable extends InteractableCandidate {
+  actor?: CustomerActor;
+  dishId?: DishId;
+  seatIndex?: number;
+  staffId?: 'koki' | 'kasir' | 'palung';
+  upgradeId?: UpgradeId;
 }
 
 interface PlateStack {
@@ -193,8 +251,11 @@ export class LapauScene extends Phaser.Scene {
   private serviceToken = 0;
   private palungBusy = false;
 
+  private kokiRig?: CharacterRig;
+  private kasirRig?: CharacterRig;
   private palung!: CharacterRig;
   private carriedDish!: Phaser.GameObjects.Image;
+  private dirtyPlates = new Map<number, DirtyPlate>();
   private plateStacks = new Map<DishId, PlateStack>();
   private lightOverlay!: Phaser.GameObjects.Rectangle;
   private windowLight!: Phaser.GameObjects.Rectangle;
@@ -225,6 +286,37 @@ export class LapauScene extends Phaser.Scene {
   private renoLabel?: Phaser.GameObjects.Text;
   private renoCleanup: Array<() => void> = [];
 
+  // Karakter Pemilik Lapau — gerakan 4 arah (WASD / Panah) & interaksi tombol E (tanpa Space)
+  private currentPhase: GamePhase = 'title';
+  private playerState: GrowtopiaPlayerState = createInitialPlayerState();
+  private playerContainer?: Phaser.GameObjects.Container;
+  private playerBody?: Phaser.GameObjects.Image;
+  private playerShadow?: Phaser.GameObjects.Image;
+  private playerCarriedDishId: DishId | null = null;
+  private playerCarriedDish?: Phaser.GameObjects.Image;
+  private playerCarryBadge?: Phaser.GameObjects.Text;
+  private playerPrompt?: Phaser.GameObjects.Text;
+  private playerHint?: Phaser.GameObjects.Text;
+  private playerHasMoved = false;
+  private playerHeldKeys = new Set<string>();
+  private playerInteractQueued = false;
+  private playerInputCleanup: Array<() => void> = [];
+  private activeInteractable: ResolvedInteractable | null = null;
+  private staffGreetIndex = new Map<'koki' | 'kasir' | 'palung', number>();
+  private staffGreetCooldown = new Map<'koki' | 'kasir' | 'palung', number>();
+  private etalaseTidyCooldownUntil = 0;
+  private touchPad = {
+    open: false,
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+  };
+  private touchPadContainers: Phaser.GameObjects.GameObject[] = [];
+  private touchPadBounds: Rect[] = [];
+  private touchToggleBtn?: Phaser.GameObjects.Container;
+  private touchToggleLabel?: Phaser.GameObjects.Text;
+
   constructor() {
     super(SCENE_KEYS.lapau);
   }
@@ -232,13 +324,16 @@ export class LapauScene extends Phaser.Scene {
   /** Reset state setiap kali scene (re)start — field class hanya diinisialisasi sekali per instance. */
   init(): void {
     this.unsubscribers = [];
-    this.seats = SEAT_LAYOUT.map((layout) => ({ ...layout, occupant: null }));
+    this.seats = SEAT_LAYOUT.map((layout, seatIndex) => ({ ...layout, seatIndex, occupant: null }));
     this.actors = new Map();
     this.queue = [];
     this.deliveryQueue = [];
+    this.dirtyPlates = new Map();
     this.serviceActive = false;
     this.serviceToken += 1;
     this.palungBusy = false;
+    this.kokiRig = undefined;
+    this.kasirRig = undefined;
     this.plateStacks = new Map();
     this.lightingTween = undefined;
     this.bgm = undefined;
@@ -257,14 +352,39 @@ export class LapauScene extends Phaser.Scene {
     this.renoGlow = undefined;
     this.renoLabel = undefined;
     this.renoCleanup = [];
+    this.currentPhase = 'title';
+    this.playerState = createInitialPlayerState();
+    this.playerContainer = undefined;
+    this.playerBody = undefined;
+    this.playerShadow = undefined;
+    this.playerCarriedDishId = null;
+    this.playerCarriedDish = undefined;
+    this.playerCarryBadge = undefined;
+    this.playerPrompt = undefined;
+    this.playerHint = undefined;
+    this.playerHasMoved = false;
+    this.playerHeldKeys = new Set();
+    this.playerInteractQueued = false;
+    this.playerInputCleanup = [];
+    this.activeInteractable = null;
+    this.staffGreetIndex = new Map();
+    this.staffGreetCooldown = new Map();
+    this.etalaseTidyCooldownUntil = 0;
+    this.touchPad = { open: false, left: false, right: false, up: false, down: false };
+    this.touchPadContainers = [];
+    this.touchPadBounds = [];
+    this.touchToggleBtn = undefined;
+    this.touchToggleLabel = undefined;
   }
 
   create(): void {
     generateUpgradeTextures(this);
+    generatePlayerTextures(this);
     this.add.image(0, 0, BACKGROUND_TEXTURE).setOrigin(0, 0).setDepth(DEPTH.background);
 
     this.createEtalase();
     this.createStaff();
+    this.createGrowtopiaPlayer();
     this.createLighting();
 
     this.phaseBanner = this.add
@@ -291,6 +411,7 @@ export class LapauScene extends Phaser.Scene {
 
     this.startBgm();
     this.attachBus();
+    this.attachPlayerInput();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.handleShutdown, this);
@@ -347,6 +468,7 @@ export class LapauScene extends Phaser.Scene {
   private handleShutdown(): void {
     this.detachBus();
     this.detachRenovationInput();
+    this.detachPlayerInput();
     this.clearUpgradeAnimations();
     this.upgradeLayerObjects.clear();
     this.upgradeOwnedVisual = null;
@@ -357,6 +479,10 @@ export class LapauScene extends Phaser.Scene {
     this.serviceActive = false;
     this.queue = [];
     this.deliveryQueue = [];
+    this.dirtyPlates.clear();
+    this.staffGreetCooldown.clear();
+    this.activeInteractable = null;
+    this.playerCarriedDishId = null;
     this.actors.clear();
     this.palungBusy = false;
     this.events?.off(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
@@ -895,6 +1021,7 @@ export class LapauScene extends Phaser.Scene {
 
   private onRenoPointerDown(pointer: Phaser.Input.Pointer): void {
     if (!this.renovating) return;
+    if (this.isPointerOnTouchControls(pointer)) return;
     const hit = hotspotAt({ x: pointer.worldX, y: pointer.worldY }, this.renoDisplayed);
     if (!hit) return;
     this.renoSelected = hit;
@@ -993,9 +1120,13 @@ export class LapauScene extends Phaser.Scene {
   }
 
   private applyPhase(phase: GamePhase, day: number, instant: boolean): void {
+    this.currentPhase = phase;
     const lighting = PHASE_LIGHTING[phase] ?? PHASE_LIGHTING.noon;
 
     if (!SERVICE_PHASES.has(phase)) this.clearService();
+    if (phase === 'title' || phase === 'gameover') {
+      this.resetPlayerHeldInput();
+    }
 
     this.lightingTween?.stop();
     this.lightingTween = undefined;
@@ -1135,6 +1266,8 @@ export class LapauScene extends Phaser.Scene {
   private createStaff(): void {
     const koki = this.createCharacter(STAFF_TEXTURE.koki, KOKI_POS);
     const kasir = this.createCharacter(STAFF_TEXTURE.kasir, KASIR_POS);
+    this.kokiRig = koki;
+    this.kasirRig = kasir;
     for (const [rig, delay] of [
       [koki, 0],
       [kasir, 600],
@@ -1289,7 +1422,9 @@ export class LapauScene extends Phaser.Scene {
 
     actor.status = 'seated';
     actor.rig.body.setFlipX(false);
+    this.clearDirtyPlate(actor.seat.seatIndex);
     if (actor.dialogue === 'pending') this.showBang(actor);
+    this.showOrderBubble(actor);
 
     this.deliveryQueue.push(actor);
     void this.runDeliveries();
@@ -1303,7 +1438,7 @@ export class LapauScene extends Phaser.Scene {
     return actor.status === 'leaving' || actor.status === 'gone';
   }
 
-  /** Palung mengantar piring satu per satu: etalase -> meja pelanggan. */
+  /** Palung membantu mengantar piring satu per satu bila belum keburu diantar oleh Pemilik. */
   private async runDeliveries(): Promise<void> {
     if (this.palungBusy) return;
     this.palungBusy = true;
@@ -1318,20 +1453,27 @@ export class LapauScene extends Phaser.Scene {
         if (this.deliveryQueue.length === 0) break;
         continue;
       }
-      if (this.isDeparting(actor)) continue;
+      if (actor.served || this.isDeparting(actor)) continue;
 
       await this.walk(this.palung, [ETALASE_PICKUP]);
       if (token !== this.serviceToken) return;
-      if (this.isDeparting(actor)) continue;
+      // Jeda persiapan singkat agar Pemilik punya ruang nyaman untuk ikut mengantar sendiri dengan E.
+      await this.wait(PALUNG_PREP_DELAY_MS);
+      if (token !== this.serviceToken) return;
+      if (actor.served || this.isDeparting(actor)) continue;
       this.carriedDish.setTexture(DISH_TEXTURE[actor.data.dishId] ?? DISH_TEXTURE.rendang).setVisible(true);
       await this.wait(220);
       if (token !== this.serviceToken) return;
+      if (actor.served || this.isDeparting(actor)) {
+        this.carriedDish.setVisible(false);
+        continue;
+      }
 
       await this.walk(this.palung, [actor.seat.serve]);
       if (token !== this.serviceToken) return;
       this.carriedDish.setVisible(false);
-      if (!this.isDeparting(actor)) {
-        this.serveDish(actor);
+      if (!actor.served && !this.isDeparting(actor)) {
+        this.serveDish(actor, false);
       }
       await this.wait(180);
       if (token !== this.serviceToken) return;
@@ -1340,9 +1482,14 @@ export class LapauScene extends Phaser.Scene {
     this.palungBusy = false;
   }
 
-  private serveDish(actor: CustomerActor): void {
-    const { table } = actor.seat;
+  private serveDish(actor: CustomerActor, servedByPlayer = false): void {
+    if (actor.served || this.isDeparting(actor)) return;
+    const { table, seatIndex } = actor.seat;
     actor.served = true;
+    this.hideOrderBubble(actor);
+    this.clearDirtyPlate(seatIndex);
+    this.deliveryQueue = this.deliveryQueue.filter((queued) => queued !== actor);
+
     actor.dishOnTable = this.add
       .image(table.x, table.y, DISH_TEXTURE[actor.data.dishId] ?? DISH_TEXTURE.rendang)
       .setOrigin(0.5, 1)
@@ -1350,6 +1497,12 @@ export class LapauScene extends Phaser.Scene {
       .setDepth(DEPTH.actors + table.y);
     this.tweens.add({ targets: actor.dishOnTable, scale: 0.55, duration: 220, ease: 'Back.easeOut' });
     this.playSfx(AUDIO_KEYS.plate, 0.55);
+
+    if (servedByPlayer) {
+      this.playSfx(AUDIO_KEYS.chime, 0.45);
+      this.showEmote({ x: actor.rig.container.x, y: actor.rig.container.y - 72 }, 'happy');
+      this.showToast(table.x, table.y - 26, 'Antar Cepat! ✨', '#FDE68A');
+    }
 
     // Pelanggan spesial menunggu dialog (`npc:react`); pelanggan biasa makan lalu pulang.
     if (actor.data.isSpecial && actor.dialogue !== 'reacted') return;
@@ -1451,6 +1604,7 @@ export class LapauScene extends Phaser.Scene {
     actor.reopenTimer?.remove(false);
     actor.reopenTimer = undefined;
     this.hideBang(actor);
+    this.hideOrderBubble(actor);
     this.deliveryQueue = this.deliveryQueue.filter((queued) => queued !== actor);
     actor.status = 'reacting';
 
@@ -1546,12 +1700,15 @@ export class LapauScene extends Phaser.Scene {
     actor.status = 'leaving';
     actor.reopenTimer?.remove(false);
     this.hideBang(actor);
+    this.hideOrderBubble(actor);
     this.deliveryQueue = this.deliveryQueue.filter((queued) => queued !== actor);
 
     const dish = actor.dishOnTable;
     actor.dishOnTable = undefined;
     if (dish) {
-      this.tweens.add({ targets: dish, alpha: 0, duration: 400, onComplete: () => dish.destroy() });
+      // Tinggalkan piring bekas makan di meja agar pemain bisa membereskannya dengan `E`
+      // (tetap otomatis bersih sendiri bila tidak sempat dibereskan).
+      this.placeDirtyPlate(actor.seat, dish);
     }
 
     if (actor.seat.occupant === actor) actor.seat.occupant = null;
@@ -1581,6 +1738,7 @@ export class LapauScene extends Phaser.Scene {
     actor.status = 'gone';
     actor.reopenTimer?.remove(false);
     actor.bangTween?.stop();
+    this.hideOrderBubble(actor);
     if (actor.bang) {
       this.tweens.killTweensOf(actor.bang);
       actor.bang.destroy();
@@ -1604,6 +1762,8 @@ export class LapauScene extends Phaser.Scene {
     for (const actor of this.actors.values()) this.destroyActor(actor);
     this.actors.clear();
     for (const seat of this.seats) seat.occupant = null;
+    this.clearAllDirtyPlates();
+    this.setPlayerCarriedDish(null);
 
     if (this.palung?.container.active) {
       this.tweens.killTweensOf(this.palung.container);
@@ -1613,5 +1773,895 @@ export class LapauScene extends Phaser.Scene {
       this.carriedDish.setVisible(false);
     }
     this.palungBusy = false;
+  }
+
+  // -------------------------------------------------------------------------
+  // Gelembung pesanan pelanggan & piring kotor di meja
+  // -------------------------------------------------------------------------
+  private showOrderBubble(actor: CustomerActor): void {
+    this.hideOrderBubble(actor);
+    if (actor.served || this.isDeparting(actor)) return;
+
+    const { x, y } = actor.rig.container;
+    const bx = actor.data.isSpecial ? x + 28 : x;
+    const by = actor.data.isSpecial ? y - 58 : y - 74;
+
+    const bg = this.add.rectangle(0, 0, 34, 30, 0xfaf8f5, 0.94).setStrokeStyle(2, 0xc89b3c, 1);
+    const icon = this.add
+      .image(0, 1, DISH_TEXTURE[actor.data.dishId] ?? DISH_TEXTURE.rendang)
+      .setScale(0.46);
+    const bubble = this.add.container(bx, by, [bg, icon]).setDepth(DEPTH.ui - 1).setScale(0);
+
+    this.tweens.add({ targets: bubble, scale: 1, duration: 220, ease: 'Back.easeOut' });
+    const bob = this.tweens.add({
+      targets: bubble,
+      y: by - 5,
+      duration: 620,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    actor.orderBubble = bubble;
+    actor.orderBubbleBg = bg;
+    actor.orderBubbleTween = bob;
+  }
+
+  private hideOrderBubble(actor: CustomerActor): void {
+    actor.orderBubbleTween?.stop();
+    actor.orderBubbleTween = undefined;
+    if (actor.orderBubble) {
+      this.tweens.killTweensOf(actor.orderBubble);
+      actor.orderBubble.destroy();
+      actor.orderBubble = undefined;
+    }
+    actor.orderBubbleBg = undefined;
+  }
+
+  private syncOrderBubbleHighlights(): void {
+    for (const actor of this.actors.values()) {
+      if (!actor.orderBubbleBg?.active) continue;
+      const matchesCarried =
+        this.playerCarriedDishId !== null &&
+        !actor.served &&
+        actor.data.dishId === this.playerCarriedDishId;
+      actor.orderBubbleBg.setStrokeStyle(matchesCarried ? 3 : 2, matchesCarried ? 0x10b981 : 0xc89b3c, 1);
+      actor.orderBubbleBg.setFillStyle(matchesCarried ? 0xecfdf5 : 0xfaf8f5, 0.96);
+    }
+  }
+
+  private placeDirtyPlate(seat: Seat, sprite: Phaser.GameObjects.Image): void {
+    this.clearDirtyPlate(seat.seatIndex);
+    sprite.setTint(0xcbd5e1).setAlpha(0.88);
+
+    const spark = this.add
+      .text(seat.table.x + 14, seat.table.y - 22, '✦', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '12px',
+        color: '#FDE68A',
+        stroke: '#1C1917',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setResolution(2)
+      .setDepth(DEPTH.actors + seat.table.y + 4);
+    const sparkTween = this.tweens.add({
+      targets: spark,
+      y: seat.table.y - 27,
+      alpha: { from: 0.45, to: 1 },
+      duration: 550,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    const timer = this.time.delayedCall(DIRTY_PLATE_AUTO_CLEAR_MS, () => {
+      this.clearDirtyPlate(seat.seatIndex);
+    });
+
+    this.dirtyPlates.set(seat.seatIndex, {
+      seatIndex: seat.seatIndex,
+      table: seat.table,
+      sprite,
+      spark,
+      sparkTween,
+      timer,
+    });
+  }
+
+  private clearDirtyPlate(seatIndex: number, clearedByPlayer = false): void {
+    const dirty = this.dirtyPlates.get(seatIndex);
+    if (!dirty) return;
+    this.dirtyPlates.delete(seatIndex);
+
+    dirty.timer.remove(false);
+    dirty.sparkTween.stop();
+    if (dirty.spark.active) dirty.spark.destroy();
+    if (dirty.sprite.active) {
+      this.tweens.killTweensOf(dirty.sprite);
+      dirty.sprite.destroy();
+    }
+
+    if (clearedByPlayer) {
+      this.spawnPuff(dirty.table.x, dirty.table.y - 8, 2, 0.85);
+      this.playSfx(AUDIO_KEYS.plate, 0.45);
+      this.showToast(dirty.table.x, dirty.table.y - 24, 'Meja Bersih! ✨', '#BBF7D0');
+    }
+  }
+
+  private clearAllDirtyPlates(): void {
+    for (const seatIndex of [...this.dirtyPlates.keys()]) {
+      this.clearDirtyPlate(seatIndex, false);
+    }
+  }
+
+  private showToast(x: number, y: number, message: string, color = '#FAF8F5'): void {
+    const toast = this.add
+      .text(Phaser.Math.Clamp(x, 86, WIDTH - 86), Math.max(y, 56), message, {
+        fontFamily: FONT_FAMILY,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color,
+        stroke: '#1C1917',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setResolution(2)
+      .setDepth(DEPTH.ui + 3)
+      .setAlpha(0);
+    this.tweens.chain({
+      targets: toast,
+      tweens: [
+        { alpha: 1, y: toast.y - 8, duration: 180, ease: 'Quad.easeOut' },
+        { alpha: 0, y: toast.y - 32, duration: 950, delay: 450, ease: 'Sine.easeIn' },
+      ],
+      onComplete: () => toast.destroy(),
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Karakter Pemilik Lapau — Gerakan 4 arah (WASD / Panah) & Interaksi `E`
+  // -------------------------------------------------------------------------
+  update(_time: number, delta: number): void {
+    if (!this.playerContainer?.active || !this.playerBody?.active) return;
+
+    const dt = Math.min(Math.max(delta, 0), 50) / 1000;
+    const blocked = this.isUiBlockingPlayerInput();
+    if (blocked) {
+      this.resetPlayerHeldInput();
+    }
+
+    const input: GrowtopiaInput = blocked
+      ? { left: false, right: false, up: false, down: false }
+      : {
+          left:
+            this.playerHeldKeys.has('KeyA') ||
+            this.playerHeldKeys.has('ArrowLeft') ||
+            this.touchPad.left,
+          right:
+            this.playerHeldKeys.has('KeyD') ||
+            this.playerHeldKeys.has('ArrowRight') ||
+            this.touchPad.right,
+          up:
+            this.playerHeldKeys.has('KeyW') ||
+            this.playerHeldKeys.has('ArrowUp') ||
+            this.touchPad.up,
+          down:
+            this.playerHeldKeys.has('KeyS') ||
+            this.playerHeldKeys.has('ArrowDown') ||
+            this.touchPad.down,
+        };
+
+    const interactNow = !blocked && this.playerInteractQueued;
+    this.playerInteractQueued = false;
+
+    const movedNow = input.left || input.right || input.up || input.down;
+    if ((movedNow || interactNow) && !this.playerHasMoved) {
+      this.playerHasMoved = true;
+      if (this.playerHint?.active) {
+        this.tweens.add({ targets: this.playerHint, alpha: 0.42, duration: 800, ease: 'Sine.easeOut' });
+      }
+    }
+
+    const { next, events } = stepGrowtopiaPlayer(this.playerState, input, dt);
+    this.playerState = next;
+
+    // Posisi & depth y-sorting karakter
+    this.playerContainer.setPosition(next.x, next.y).setDepth(DEPTH.actors + next.y + 2);
+    this.playerBody.setFlipX(next.facing < 0);
+
+    const speed = Math.hypot(next.vx, next.vy);
+    const hop = speed > 20 ? Math.abs(Math.sin(next.walkCycle)) * 5 : 0;
+    if (speed > 20) {
+      const lean = next.facing * Math.min(4.5, Math.abs(next.vx) / 65);
+      this.playerBody.setY(-hop).setAngle(lean);
+    } else {
+      this.playerBody.setY(0).setAngle(0);
+    }
+
+    // Piring di tangan ikut arah hadap dan goyangan langkah karakter
+    if (this.playerCarriedDish?.active) {
+      this.playerCarriedDish.setPosition(next.facing * 20, -24 - hop * 0.7);
+    }
+
+    if (this.playerShadow?.active) {
+      this.playerShadow
+        .setPosition(next.x, next.y - 2)
+        .setDepth(DEPTH.actors + next.y + 1);
+    }
+
+    if (events.stepDust) {
+      this.spawnPuff(next.x - next.facing * 8, next.y - 2, 1, 0.65);
+    }
+
+    this.syncOrderBubbleHighlights();
+    this.refreshInteractable(blocked, movedNow);
+
+    if (interactNow) {
+      this.executePlayerInteract();
+    }
+  }
+
+  private createGrowtopiaPlayer(): void {
+    this.playerState = createInitialPlayerState(GROWTOPIA_WORLD.spawnX, GROWTOPIA_WORLD.spawnY);
+
+    this.playerShadow = this.add
+      .image(this.playerState.x, this.playerState.y - 2, FX_TEXTURE_KEYS.shadow)
+      .setDepth(DEPTH.actors + this.playerState.y + 1);
+
+    this.playerBody = this.add
+      .image(0, 0, PLAYER_TEXTURE_KEYS.owner)
+      .setOrigin(0.5, 1);
+
+    this.playerCarriedDish = this.add
+      .image(20, -24, DISH_TEXTURE.rendang)
+      .setScale(0.48)
+      .setVisible(false);
+
+    // Name tag di atas kepala karakter
+    const tag = this.add
+      .text(0, -68, 'Pemilik', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#F5D67B',
+        backgroundColor: 'rgba(28,25,23,0.72)',
+        padding: { x: 5, y: 2 },
+      })
+      .setOrigin(0.5, 1)
+      .setResolution(2);
+
+    this.playerCarryBadge = this.add
+      .text(0, -86, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: '#FAF8F5',
+        backgroundColor: '#8B1E1E',
+        padding: { x: 5, y: 2 },
+      })
+      .setOrigin(0.5, 1)
+      .setResolution(2)
+      .setVisible(false);
+
+    this.playerContainer = this.add
+      .container(this.playerState.x, this.playerState.y, [
+        this.playerBody,
+        this.playerCarriedDish,
+        tag,
+        this.playerCarryBadge,
+      ])
+      .setDepth(DEPTH.actors + this.playerState.y + 2);
+
+    this.playerPrompt = this.add
+      .text(0, 0, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#1C1917',
+        backgroundColor: '#F5D67B',
+        padding: { x: 7, y: 3 },
+      })
+      .setOrigin(0.5, 1)
+      .setResolution(2)
+      .setDepth(DEPTH.ui + 3)
+      .setVisible(false);
+
+    this.playerHint = this.add
+      .text(12, HEIGHT - 10, 'WASD / Panah · Gerak  |  E · Interaksi & Antar Lauk', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#FAF8F5',
+        backgroundColor: 'rgba(28,25,23,0.68)',
+        padding: { x: 7, y: 3 },
+      })
+      .setOrigin(0, 1)
+      .setResolution(2)
+      .setDepth(DEPTH.ui + 3)
+      .setAlpha(0.88);
+
+    this.createTouchControls();
+  }
+
+  private setPlayerCarriedDish(dishId: DishId | null): void {
+    this.playerCarriedDishId = dishId;
+    if (this.playerCarriedDish?.active) {
+      if (dishId) {
+        this.playerCarriedDish
+          .setTexture(DISH_TEXTURE[dishId] ?? DISH_TEXTURE.rendang)
+          .setVisible(true);
+      } else {
+        this.playerCarriedDish.setVisible(false);
+      }
+    }
+    if (this.playerCarryBadge?.active) {
+      if (dishId) {
+        this.playerCarryBadge.setText(`Bawa ${DISH_SHORT_NAMES[dishId]}`).setVisible(true);
+      } else {
+        this.playerCarryBadge.setVisible(false);
+      }
+    }
+    this.syncOrderBubbleHighlights();
+  }
+
+  /** Tombol sentuh/klik 4 arah + E opsional (bisa buka/tutup dari sudut kanan bawah kanvas). */
+  private createTouchControls(): void {
+    const isTouchDevice = Boolean(this.sys.game.device.input.touch);
+    this.touchPad.open = isTouchDevice;
+
+    const toggleW = 86;
+    const toggleH = 26;
+    const toggleX = WIDTH - 12 - toggleW / 2;
+    const toggleY = HEIGHT - 10 - toggleH / 2;
+    const toggleBg = this.add
+      .rectangle(0, 0, toggleW, toggleH, 0x1c1917, 0.78)
+      .setStrokeStyle(1.5, 0xc89b3c, 0.9);
+    this.touchToggleLabel = this.add
+      .text(0, 0, isTouchDevice ? '✕ Pad' : 'Pad Gerak', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#F5D67B',
+      })
+      .setOrigin(0.5)
+      .setResolution(2);
+    this.touchToggleBtn = this.add
+      .container(toggleX, toggleY, [toggleBg, this.touchToggleLabel])
+      .setSize(toggleW, toggleH)
+      .setDepth(DEPTH.ui + 5)
+      .setInteractive({ useHandCursor: true });
+
+    this.touchToggleBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+      this.touchPad.open = !this.touchPad.open;
+      this.syncTouchPadVisibility();
+    });
+
+    const addPadButton = (
+      x: number,
+      y: number,
+      size: number,
+      glyph: string,
+      accent: number,
+      onDown: () => void,
+      onUp: () => void,
+    ) => {
+      const bg = this.add
+        .rectangle(0, 0, size, size, 0x1c1917, 0.72)
+        .setStrokeStyle(2, accent, 0.92);
+      const txt = this.add
+        .text(0, 0, glyph, {
+          fontFamily: FONT_FAMILY,
+          fontSize: '18px',
+          fontStyle: 'bold',
+          color: '#FAF8F5',
+        })
+        .setOrigin(0.5)
+        .setResolution(2);
+      const btn = this.add
+        .container(x, y, [bg, txt])
+        .setSize(size, size)
+        .setDepth(DEPTH.ui + 4)
+        .setInteractive({ useHandCursor: true });
+
+      const release = () => {
+        bg.setFillStyle(0x1c1917, 0.72);
+        onUp();
+      };
+      btn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+        bg.setFillStyle(accent, 0.85);
+        onDown();
+      });
+      btn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, release);
+      btn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_OUT, release);
+
+      this.touchPadContainers.push(btn);
+      this.touchPadBounds.push({ x: x - size / 2, y: y - size / 2, w: size, h: size });
+    };
+
+    const padY = HEIGHT - 58;
+    // Kiri bawah: kiri & kanan
+    addPadButton(
+      44,
+      padY,
+      44,
+      '◀',
+      0xc89b3c,
+      () => {
+        this.touchPad.left = true;
+      },
+      () => {
+        this.touchPad.left = false;
+      },
+    );
+    addPadButton(
+      98,
+      padY,
+      44,
+      '▶',
+      0xc89b3c,
+      () => {
+        this.touchPad.right = true;
+      },
+      () => {
+        this.touchPad.right = false;
+      },
+    );
+    // Kanan bawah: atas, bawah, dan interaksi E
+    addPadButton(
+      WIDTH - 152,
+      padY,
+      44,
+      '▲',
+      0xc89b3c,
+      () => {
+        this.touchPad.up = true;
+      },
+      () => {
+        this.touchPad.up = false;
+      },
+    );
+    addPadButton(
+      WIDTH - 98,
+      padY,
+      44,
+      '▼',
+      0xc89b3c,
+      () => {
+        this.touchPad.down = true;
+      },
+      () => {
+        this.touchPad.down = false;
+      },
+    );
+    addPadButton(
+      WIDTH - 44,
+      padY,
+      44,
+      'E',
+      0x8b1e1e,
+      () => {
+        this.playerInteractQueued = true;
+      },
+      () => {},
+    );
+
+    this.syncTouchPadVisibility();
+  }
+
+  private syncTouchPadVisibility(): void {
+    const visible = this.touchPad.open;
+    for (const obj of this.touchPadContainers) {
+      if ('setVisible' in obj && typeof obj.setVisible === 'function') {
+        obj.setVisible(visible);
+      }
+    }
+    this.touchToggleLabel?.setText(visible ? '✕ Pad' : 'Pad Gerak');
+    if (!visible) {
+      this.touchPad.left = false;
+      this.touchPad.right = false;
+      this.touchPad.up = false;
+      this.touchPad.down = false;
+    }
+  }
+
+  private isPointerOnTouchControls(pointer: Phaser.Input.Pointer): boolean {
+    const px = pointer.worldX;
+    const py = pointer.worldY;
+    if (this.touchToggleBtn?.active) {
+      const b = this.touchToggleBtn.getBounds();
+      if (px >= b.x && px <= b.right && py >= b.y && py <= b.bottom) return true;
+    }
+    if (!this.touchPad.open) return false;
+    return this.touchPadBounds.some(
+      (r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h,
+    );
+  }
+
+  private attachPlayerInput(): void {
+    this.detachPlayerInput();
+    if (typeof window === 'undefined') return;
+
+    const CONTROL_CODES = new Set([
+      'KeyA',
+      'KeyD',
+      'KeyW',
+      'KeyS',
+      'KeyE',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+    ]);
+    const PREVENT_SCROLL_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!CONTROL_CODES.has(event.code)) return;
+
+      if (this.isUiBlockingPlayerInput(event.target)) {
+        this.resetPlayerHeldInput();
+        return;
+      }
+
+      if (PREVENT_SCROLL_CODES.has(event.code)) {
+        event.preventDefault();
+      }
+
+      this.playerHeldKeys.add(event.code);
+      if (!event.repeat && event.code === 'KeyE') {
+        this.playerInteractQueued = true;
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      this.playerHeldKeys.delete(event.code);
+    };
+
+    const onBlur = () => {
+      this.resetPlayerHeldInput();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    this.playerInputCleanup.push(() => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    });
+  }
+
+  private detachPlayerInput(): void {
+    while (this.playerInputCleanup.length > 0) this.playerInputCleanup.pop()?.();
+    this.resetPlayerHeldInput();
+  }
+
+  private resetPlayerHeldInput(): void {
+    this.playerHeldKeys.clear();
+    this.playerInteractQueued = false;
+    this.touchPad.left = false;
+    this.touchPad.right = false;
+    this.touchPad.up = false;
+    this.touchPad.down = false;
+  }
+
+  /**
+   * Mencegah tombol WASD/Panah/E mengganggu ketikan di DialogueModal atau modal React lain.
+   */
+  private isUiBlockingPlayerInput(target?: EventTarget | null): boolean {
+    if (this.currentPhase === 'gameover' || this.currentPhase === 'settlement') return true;
+    if (isEditableElement(target)) return true;
+    if (typeof document === 'undefined') return false;
+    if (isEditableElement(document.activeElement)) return true;
+    return (
+      document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [data-slot="dialog-content"], [data-slot="sheet-content"]',
+      ) !== null
+    );
+  }
+
+  private collectInteractables(): ResolvedInteractable[] {
+    const list: ResolvedInteractable[] = [];
+
+    // 1. Mode Tata & Dekor: edit perabot terdekat
+    if (this.renovating) {
+      for (const id of UPGRADE_IDS) {
+        const rects = getHotspotHighlights(id, this.renoDisplayed[id] ?? 0);
+        for (const r of rects) {
+          list.push({
+            id: `reno:${id}:${r.x},${r.y}`,
+            kind: 'renovate_furniture',
+            upgradeId: id,
+            x: r.x + r.w / 2,
+            y: r.y + r.h / 2,
+            radius: Math.max(96, Math.hypot(r.w, r.h) * 0.62),
+            priority: 1,
+            label: `[E] Edit ${UPGRADE_CATALOG[id].name}`,
+          });
+        }
+      }
+      return list;
+    }
+
+    // 2. Saat tangan sedang membawa lauk -> antar ke pelanggan cocok atau taruh kembali di etalase
+    if (this.playerCarriedDishId !== null) {
+      const carried = this.playerCarriedDishId;
+      for (const actor of this.actors.values()) {
+        if (actor.served || actor.status === 'arriving' || this.isDeparting(actor)) continue;
+        if (actor.data.dishId !== carried) continue;
+        list.push({
+          id: `serve:${actor.data.id}`,
+          kind: 'serve_customer',
+          actor,
+          dishId: carried,
+          x: actor.seat.table.x,
+          y: actor.seat.table.y + 18,
+          radius: 135,
+          priority: 1,
+          label: `[E] Antar ${DISH_SHORT_NAMES[carried]}`,
+        });
+      }
+
+      list.push({
+        id: 'etalase:return',
+        kind: 'return_dish',
+        dishId: carried,
+        x: ETALASE_PICKUP.x,
+        y: ETALASE_PICKUP.y,
+        radius: 135,
+        priority: 2,
+        label: `[E] Taruh Kembali ${DISH_SHORT_NAMES[carried]}`,
+      });
+      return list;
+    }
+
+    // 3. Tangan kosong: pelanggan spesial (!) untuk dialog Kato Nan Ampek
+    for (const actor of this.actors.values()) {
+      if (actor.dialogue !== 'pending' || actor.status === 'arriving' || this.isDeparting(actor)) {
+        continue;
+      }
+      list.push({
+        id: `talk:${actor.data.id}`,
+        kind: 'talk_customer',
+        actor,
+        x: actor.rig.container.x,
+        y: actor.rig.container.y - 22,
+        radius: 135,
+        priority: 1,
+        label: '[E] Sapa Pelanggan',
+      });
+    }
+
+    // 4. Etalase kaca: ambil lauk pesanan yang menunggu, atau rapikan etalase saat senggang
+    const waitingDishes: DishId[] = [];
+    for (const actor of this.actors.values()) {
+      if (actor.served || this.isDeparting(actor)) continue;
+      waitingDishes.push(actor.data.dishId);
+    }
+    const nextDish = pickDishToPickup(this.playerState.x, waitingDishes, ETALASE_SLOT_X);
+    if (nextDish) {
+      list.push({
+        id: `etalase:pickup:${nextDish}`,
+        kind: 'pickup_dish',
+        dishId: nextDish,
+        x: ETALASE_PICKUP.x,
+        y: ETALASE_PICKUP.y,
+        radius: 135,
+        priority: 1,
+        label: `[E] Ambil ${DISH_SHORT_NAMES[nextDish]}`,
+      });
+    } else {
+      list.push({
+        id: 'etalase:inspect',
+        kind: 'inspect_etalase',
+        x: ETALASE_PICKUP.x,
+        y: ETALASE_PICKUP.y,
+        radius: 120,
+        priority: 2,
+        label: '[E] Rapikan Etalase',
+      });
+    }
+
+    // 5. Piring bekas makan di meja -> bereskan
+    for (const dirty of this.dirtyPlates.values()) {
+      list.push({
+        id: `plate:${dirty.seatIndex}`,
+        kind: 'clear_plate',
+        seatIndex: dirty.seatIndex,
+        x: dirty.table.x,
+        y: dirty.table.y + 18,
+        radius: 125,
+        priority: 2,
+        label: '[E] Bereskan Piring',
+      });
+    }
+
+    // 6. Sapa staf kongsi (Uda Beni, Uni Sari, Ajo Rian)
+    const staffList: Array<{ id: 'koki' | 'kasir' | 'palung'; name: string; pos: Point }> = [
+      { id: 'koki', name: 'Uda Beni', pos: KOKI_POS },
+      { id: 'kasir', name: 'Uni Sari', pos: KASIR_POS },
+      {
+        id: 'palung',
+        name: 'Ajo Rian',
+        pos: this.palung?.container.active
+          ? { x: this.palung.container.x, y: this.palung.container.y }
+          : PALUNG_HOME,
+      },
+    ];
+    for (const s of staffList) {
+      list.push({
+        id: `staff:${s.id}`,
+        kind: 'greet_staff',
+        staffId: s.id,
+        x: s.pos.x,
+        y: s.pos.y - 14,
+        radius: 100,
+        priority: 3,
+        label: `[E] Sapa ${s.name}`,
+      });
+    }
+
+    return list;
+  }
+
+  private refreshInteractable(blocked: boolean, movedNow: boolean): void {
+    const prompt = this.playerPrompt;
+    if (!prompt?.active) return;
+
+    if (blocked) {
+      this.activeInteractable = null;
+      prompt.setVisible(false);
+      return;
+    }
+
+    const best = pickBestInteractable(this.playerState, this.collectInteractables());
+    this.activeInteractable = best;
+
+    if (!best) {
+      prompt.setVisible(false);
+      return;
+    }
+
+    if (best.kind === 'renovate_furniture' && best.upgradeId && movedNow) {
+      this.setRenoHover(best.upgradeId);
+    }
+
+    const promptY = this.playerCarriedDishId ? this.playerState.y - 108 : this.playerState.y - 90;
+    prompt
+      .setText(best.label)
+      .setPosition(Phaser.Math.Clamp(this.playerState.x, 96, WIDTH - 96), Math.max(promptY, 72))
+      .setVisible(true);
+  }
+
+  private executePlayerInteract(): void {
+    const target = this.activeInteractable;
+    if (!target) return;
+
+    switch (target.kind) {
+      case 'renovate_furniture':
+        if (target.upgradeId) {
+          this.renoSelected = target.upgradeId;
+          this.drawFocus();
+          gameEventBus.emit('renovation:interact', { upgradeId: target.upgradeId });
+          this.playSfx(AUDIO_KEYS.chime, 0.35);
+        }
+        break;
+
+      case 'pickup_dish':
+        if (target.dishId) {
+          this.setPlayerCarriedDish(target.dishId);
+          this.playSfx(AUDIO_KEYS.plate, 0.5);
+          this.showToast(
+            this.playerState.x,
+            this.playerState.y - 76,
+            `Bawa ${DISH_SHORT_NAMES[target.dishId]}!`,
+            '#FDE68A',
+          );
+        }
+        break;
+
+      case 'serve_customer':
+        if (target.actor && !target.actor.served && !this.isDeparting(target.actor)) {
+          this.setPlayerCarriedDish(null);
+          this.serveDish(target.actor, true);
+        }
+        break;
+
+      case 'return_dish':
+        this.setPlayerCarriedDish(null);
+        this.playSfx(AUDIO_KEYS.plate, 0.4);
+        this.showToast(ETALASE_PICKUP.x, ETALASE_PICKUP.y - 54, 'Dikembalikan ke etalase', '#FAF8F5');
+        break;
+
+      case 'talk_customer':
+        if (target.actor) {
+          this.selectCustomer(target.actor);
+        }
+        break;
+
+      case 'clear_plate':
+        if (target.seatIndex !== undefined) {
+          this.clearDirtyPlate(target.seatIndex, true);
+        }
+        break;
+
+      case 'inspect_etalase': {
+        const now = this.time.now;
+        if (now < this.etalaseTidyCooldownUntil) break;
+        this.etalaseTidyCooldownUntil = now + 2600;
+        for (const stack of this.plateStacks.values()) {
+          const visible = stack.plates.filter((p) => p.visible);
+          if (visible.length === 0) continue;
+          this.tweens.add({
+            targets: visible,
+            scale: PLATE_SCALE * 1.15,
+            duration: 130,
+            yoyo: true,
+            ease: 'Quad.easeOut',
+            delay: this.tweens.stagger(35, {}),
+          });
+        }
+        this.playSfx(AUDIO_KEYS.chime, 0.3);
+        this.showToast(ETALASE_PICKUP.x, ETALASE_PICKUP.y - 58, 'Etalase Rapi! ✨', '#FDE68A');
+        break;
+      }
+
+      case 'greet_staff': {
+        if (!target.staffId) break;
+        const now = this.time.now;
+        const nextAllowed = this.staffGreetCooldown.get(target.staffId) ?? 0;
+        if (now < nextAllowed) break;
+        this.staffGreetCooldown.set(target.staffId, now + 2400);
+
+        const lines = STAFF_GREETINGS[target.staffId];
+        const idx = this.staffGreetIndex.get(target.staffId) ?? 0;
+        const line = lines[idx % lines.length];
+        this.staffGreetIndex.set(target.staffId, idx + 1);
+
+        const rig =
+          target.staffId === 'koki'
+            ? this.kokiRig
+            : target.staffId === 'kasir'
+              ? this.kasirRig
+              : this.palung;
+        if (rig?.body.active) {
+          this.tweens.add({
+            targets: rig.body,
+            y: -8,
+            duration: 130,
+            yoyo: true,
+            ease: 'Quad.easeOut',
+          });
+        }
+        const sx = rig?.container.active ? rig.container.x : target.x;
+        const sy = rig?.container.active ? rig.container.y - 72 : target.y - 48;
+        this.playSfx(AUDIO_KEYS.chime, 0.28);
+        this.showToast(sx, sy, line, '#FAF8F5');
+        break;
+      }
+    }
+  }
+
+  private spawnPuff(x: number, y: number, count: number, baseScale = 1): void {
+    if (!this.textures.exists(PLAYER_TEXTURE_KEYS.puffFx)) return;
+    for (let i = 0; i < count; i += 1) {
+      const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 14;
+      const puff = this.add
+        .image(x + spread * 0.4, y, PLAYER_TEXTURE_KEYS.puffFx)
+        .setDepth(DEPTH.actors + y + 1)
+        .setScale(0.55 * baseScale)
+        .setAlpha(0.88);
+      this.tweens.add({
+        targets: puff,
+        x: x + spread,
+        y: y - 8,
+        scale: 1.15 * baseScale,
+        alpha: 0,
+        duration: 280,
+        ease: 'Quad.easeOut',
+        onComplete: () => puff.destroy(),
+      });
+    }
   }
 }
