@@ -1,20 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import Image from 'next/image';
-import {
-  AlertTriangle,
-  CloudRain,
-  Flame,
-  Minus,
-  Plus,
-  RotateCcw,
-  Store,
-  Sun,
-  Sunrise,
-  TrendingDown,
-  TrendingUp,
-} from 'lucide-react';
+import { useMemo, useState, type CSSProperties } from 'react';
+import { AlertTriangle, ShoppingBasket, Sparkles, Store, Sunrise } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Slider } from '@/components/ui/slider';
 import {
   DAILY_FIXED_OPS,
   DISHES,
@@ -41,6 +27,21 @@ import type {
   IngredientPriceMap,
 } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { useSettingsStore } from '@/lib/settings';
+import { CapitalMeter } from './morning/CapitalMeter';
+import { CrowdForecast } from './morning/CrowdForecast';
+import { DishCard } from './morning/DishCard';
+import { MarketStall } from './morning/MarketStall';
+import { getPriceTrend } from './morning/morning-view';
+
+/** Animasi kecil Pasar Pagi; durasi ikut Kecepatan Animasi (--morning-speed) & reduced-motion. */
+const MORNING_CSS = `
+@keyframes morning-shake { 0%,100% { transform: translateX(0) rotate(0); } 20% { transform: translateX(-3px) rotate(-1.5deg); } 40% { transform: translateX(3px) rotate(1.5deg); } 60% { transform: translateX(-2px) rotate(-1deg); } 80% { transform: translateX(2px) rotate(1deg); } }
+.morning-shake { animation: morning-shake calc(700ms * var(--morning-speed, 1)) ease-in-out 250ms 1; }
+@keyframes morning-shine { 0% { transform: translateX(-120%) skewX(-20deg); } 60%,100% { transform: translateX(320%) skewX(-20deg); } }
+.morning-cta-shine::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; background: linear-gradient(90deg, transparent, rgba(247,220,152,0.55), transparent); animation: morning-shine calc(2600ms * var(--morning-speed, 1)) ease-in-out infinite; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .morning-shake, .morning-cta-shine::after { animation: none; } }
+`;
 
 export interface DishHppResult {
   hpp: number;
@@ -162,31 +163,6 @@ function resolveInitialPortions(
   return buildRecommendedPortions(crowdMultiplier);
 }
 
-function getCrowdInfo(multiplier: number) {
-  if (multiplier < 0.9) {
-    return {
-      label: 'Agak Sepi / Hujan',
-      hint: 'Kurangi porsi lauk mahal agar sisa lauk (food waste) tidak membengkak.',
-      tone: 'border-amber-200 bg-amber-50 text-amber-900',
-      Icon: CloudRain,
-    };
-  }
-  if (multiplier > 1.1) {
-    return {
-      label: 'Ramai / Hari Gajian',
-      hint: 'Permintaan melonjak! Tambah porsi lauk andalan bermargin baik.',
-      tone: 'border-emerald-200 bg-emerald-50 text-emerald-900',
-      Icon: Flame,
-    };
-  }
-  return {
-    label: 'Ramai Normal',
-    hint: 'Permintaan stabil. Sesuaikan porsi dengan bahan yang sedang hemat.',
-    tone: 'border-[#E8D49E] bg-[#FDF8EC] text-[#7A5915]',
-    Icon: Sun,
-  };
-}
-
 type MorningModalBodyProps = Omit<MorningModalProps, 'open'>;
 
 function MorningModalBody({
@@ -226,11 +202,8 @@ function MorningModalBody({
     [portions],
   );
 
-  const cashUsagePct =
-    cash > 0 ? Math.min(100, Math.round((validation.dailyIngredientCost / cash) * 100)) : 100;
 
-  const crowd = getCrowdInfo(crowdMultiplier);
-  const CrowdIcon = crowd.Icon;
+  const animationSpeed = useSettingsStore((s) => s.animationSpeed);
   const startDay = Math.min(TOTAL_DAYS, day + 1);
   const endDay = Math.min(TOTAL_DAYS, day + daysInRound);
 
@@ -242,13 +215,16 @@ function MorningModalBody({
   return (
     <DialogContent
       showCloseButton={false}
-      className="flex max-h-[92vh] flex-col gap-0 overflow-hidden border-[#E7E0D6] bg-[#FAF8F5] p-0 text-[#1C1917] sm:max-w-3xl"
+      data-anim-speed={animationSpeed}
+      style={{ '--morning-speed': animationSpeed === 'cepat' ? 0.5 : 1 } as CSSProperties}
+      className="flex max-h-[94vh] flex-col gap-0 overflow-hidden border-[#E7E0D6] bg-[#FAF8F5] p-0 text-[#1C1917] sm:max-w-4xl"
     >
+      <style>{MORNING_CSS}</style>
       {/* Songket accent bar */}
       <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#8B1E1E] via-[#C89B3C] to-[#8B1E1E]" />
 
       {/* Header */}
-      <DialogHeader className="shrink-0 border-b border-[#E7E0D6] bg-white px-5 py-3.5">
+      <DialogHeader className="shrink-0 border-b border-[#E7E0D6] bg-white px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Badge className="bg-[#8B1E1E] text-white tabular-nums">
@@ -259,301 +235,115 @@ function MorningModalBody({
               variant="outline"
               className="border-[#E8D49E] bg-[#FDF8EC] text-[#7A5915] tabular-nums"
             >
-              Hari {startDay}–{endDay} ({daysInRound} hari)
+              Hari {startDay}–{endDay}
             </Badge>
           </div>
           <Button
             type="button"
-            variant="ghost"
-            size="xs"
+            variant="outline"
+            size="sm"
             onClick={() => setPortions(buildRecommendedPortions(crowdMultiplier))}
-            className="text-[#8B1E1E] hover:bg-[#8B1E1E]/10"
+            className="rounded-full border-[#C89B3C]/60 bg-[#FDF8EC] text-[#7A5915] hover:bg-[#F5DFA6]/50"
           >
-            <RotateCcw className="size-3" />
+            <Sparkles className="size-3.5" />
             Terapkan Saran Porsi
           </Button>
         </div>
-        <DialogTitle className="mt-1 text-lg font-bold text-[#1C1917]">
+        <DialogTitle className="mt-1 flex items-center gap-2 text-lg font-extrabold text-[#1C1917]">
+          <ShoppingBasket className="size-5 text-[#8B1E1E]" aria-hidden />
           Pasar Pagi &amp; Takar Masak Harian
         </DialogTitle>
         <DialogDescription className="text-xs text-[#57534E]">
-          Atur rencana porsi masak per hari. Validasi modal mengecek belanja bahan 1 hari,
-          lalu arus kas diputar bergulir selama{' '}
+          Cek harga pasar, takar porsi, lalu buka lapau — rencana ini dipakai{' '}
           <span className="font-semibold text-[#1C1917] tabular-nums">{daysInRound} hari</span>.
         </DialogDescription>
       </DialogHeader>
 
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        {/* Market Prices + Crowd Forecast */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold tracking-wider text-[#57534E] uppercase">
-              Harga 4 Bahan Pasar Hari Ini
-            </h3>
-            <span className="text-[11px] text-[#57534E]">
-              Delta dibanding {previousPrices ? 'babak lalu' : 'harga dasar'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-5">
+        {/* Lapak pasar */}
+        <section aria-label="Harga bahan di pasar hari ini">
+          <div className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0">
             {INGREDIENT_IDS.map((ingId) => {
               const def = INGREDIENTS[ingId];
-              const price = marketPrices[ingId];
               const refPrice = previousPrices?.[ingId] ?? def.basePrice;
-              const diff = price - refPrice;
-              const diffPct = refPrice > 0 ? Math.round((diff / refPrice) * 100) : 0;
-
               return (
-                <div
+                <MarketStall
                   key={ingId}
-                  className="flex flex-col gap-1 rounded-xl border border-[#E7E0D6] bg-white p-2.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <Image
-                      src={`/assets/icons/${ingId}.png`}
-                      alt={def.name}
-                      width={48}
-                      height={48}
-                      unoptimized
-                      className="size-7 shrink-0 rounded-md bg-[#FAF8F5] object-contain p-0.5 [image-rendering:pixelated]"
-                    />
-                    <span className="truncate text-xs font-semibold text-[#1C1917]">
-                      {def.name}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-1 pt-0.5">
-                    <span className="text-xs font-bold text-[#1C1917] tabular-nums">
-                      {formatRupiah(price)}
-                      <span className="text-[10px] font-normal text-[#57534E]">
-                        /{def.unit}
-                      </span>
-                    </span>
-                    {diff > 0 ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#B91C1C] tabular-nums">
-                        <TrendingUp className="size-3" />
-                        ▲+{diffPct}%
-                      </span>
-                    ) : diff < 0 ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 tabular-nums">
-                        <TrendingDown className="size-3" />
-                        ▼{diffPct}%
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-medium text-[#57534E]">
-                        • Stabil
-                      </span>
-                    )}
-                  </div>
-                </div>
+                  id={ingId}
+                  name={def.name}
+                  unit={def.unit}
+                  price={marketPrices[ingId]}
+                  trend={getPriceTrend(marketPrices[ingId], refPrice)}
+                />
               );
             })}
           </div>
-
-          {/* Crowd Forecast Banner */}
-          <div
-            className={cn(
-              'flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
-              crowd.tone,
-            )}
-          >
-            <CrowdIcon className="mt-0.5 size-4 shrink-0" />
-            <div className="flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold">
-                  Ramalan Keramaian: {crowd.label}
-                </span>
-                <Badge
-                  variant="outline"
-                  className="border-current/30 bg-white/70 text-[11px] font-semibold text-current tabular-nums"
-                >
-                  Permintaan ×{crowdMultiplier.toFixed(2)}
-                </Badge>
-              </div>
-              <p className="mt-0.5 text-[11px] opacity-90">{crowd.hint}</p>
-            </div>
-          </div>
         </section>
 
-        {/* 5 Dishes Portion Controls */}
-        <section className="space-y-2.5">
+        <CrowdForecast multiplier={crowdMultiplier} />
+
+        {/* Kartu lauk */}
+        <section aria-label="Takar porsi 5 lauk andalan" className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold tracking-wider text-[#57534E] uppercase">
-              Takar Porsi Masak Harian (5 Lauk Andalan)
-            </h3>
-            <span className="text-xs font-semibold text-[#8B1E1E] tabular-nums">
-              Total: {totalPortions} porsi/hari
+            <h3 className="text-xs font-bold tracking-wider text-[#57534E] uppercase">5 Lauk Andalan</h3>
+            <span className="rounded-full bg-[#8B1E1E]/10 px-2.5 py-0.5 text-xs font-bold text-[#8B1E1E] tabular-nums">
+              Total {totalPortions} porsi/hari
             </span>
           </div>
-
-          <div className="space-y-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {DISH_IDS.map((dishId) => {
               const dish = DISHES[dishId];
-              const count = portions[dishId] ?? 0;
               const { hpp, marginRp, marginPct } = dishMetrics[dishId];
-              const dishDailyCost = count * hpp;
-
-              const marginColor =
-                marginPct >= 40
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : marginPct >= 25
-                    ? 'border-amber-200 bg-amber-50 text-amber-800'
-                    : 'border-red-200 bg-red-50 text-red-800';
-
               return (
-                <div
+                <DishCard
                   key={dishId}
-                  className="rounded-xl border border-[#E7E0D6] bg-white p-3 transition-colors hover:border-[#C89B3C]/60"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5">
-                      <Image
-                        src={`/assets/icons/${dishId}.png`}
-                        alt={dish.name}
-                        width={48}
-                        height={48}
-                        unoptimized
-                        className="size-10 shrink-0 rounded-lg bg-[#FAF8F5] object-contain p-1 ring-1 ring-[#E7E0D6] [image-rendering:pixelated]"
-                      />
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-bold text-[#1C1917]">
-                            {dish.name}
-                          </span>
-                          <span className="text-xs font-semibold text-[#8B1E1E] tabular-nums">
-                            {formatRupiah(dish.price)}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#57534E]">{dish.description}</p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
-                          <span className="rounded bg-[#FAF8F5] px-1.5 py-0.5 text-[#57534E] ring-1 ring-[#E7E0D6]">
-                            HPP {formatRupiah(hpp)}
-                          </span>
-                          <span
-                            className={cn(
-                              'rounded border px-1.5 py-0.5 font-semibold',
-                              marginColor,
-                            )}
-                          >
-                            Margin {marginPct}% (+{formatRupiah(marginRp)})
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Stepper + Daily Subtotal */}
-                    <div className="flex flex-col items-end gap-1">
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon-xs"
-                          onClick={() => updatePortion(dishId, count - 5)}
-                          disabled={count <= 0}
-                          aria-label={`Kurangi 5 porsi ${dish.name}`}
-                          className="border-[#E7E0D6] bg-[#FAF8F5] hover:bg-[#F5EFE6]"
-                        >
-                          <Minus className="size-3" />
-                        </Button>
-                        <span className="min-w-[68px] rounded-md bg-[#FAF8F5] px-2 py-0.5 text-center text-xs font-bold text-[#1C1917] ring-1 ring-[#E7E0D6] tabular-nums">
-                          {count} porsi
-                        </span>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon-xs"
-                          onClick={() => updatePortion(dishId, count + 5)}
-                          disabled={count >= maxPortionsPerDish}
-                          aria-label={`Tambah 5 porsi ${dish.name}`}
-                          className="border-[#E7E0D6] bg-[#FAF8F5] hover:bg-[#F5EFE6]"
-                        >
-                          <Plus className="size-3" />
-                        </Button>
-                      </div>
-                      <span className="text-[11px] text-[#57534E] tabular-nums">
-                        Bahan: <strong className="text-[#1C1917]">{formatRupiah(dishDailyCost)}</strong>/hari
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Base UI Slider — single-element array guarantees 1 thumb */}
-                  <div className="mt-2.5 flex items-center gap-3">
-                    <span className="w-4 text-[10px] text-[#57534E] tabular-nums">0</span>
-                    <Slider
-                      aria-label={`Porsi harian ${dish.name}`}
-                      value={[count]}
-                      min={0}
-                      max={maxPortionsPerDish}
-                      step={1}
-                      onValueChange={(val) => {
-                        const next = Array.isArray(val) ? val[0] : val;
-                        if (typeof next === 'number') {
-                          updatePortion(dishId, next);
-                        }
-                      }}
-                      className="[&_[data-slot=slider-range]]:bg-[#8B1E1E] [&_[data-slot=slider-thumb]]:border-[#8B1E1E]"
-                    />
-                    <span className="w-7 text-right text-[10px] text-[#57534E] tabular-nums">
-                      {maxPortionsPerDish}
-                    </span>
-                  </div>
-                </div>
+                  id={dishId}
+                  name={dish.name}
+                  description={dish.description}
+                  price={dish.price}
+                  count={portions[dishId] ?? 0}
+                  cap={maxPortionsPerDish}
+                  hpp={hpp}
+                  marginRp={marginRp}
+                  marginPct={marginPct}
+                  onChange={(next) => updatePortion(dishId, next)}
+                />
               );
             })}
           </div>
         </section>
       </div>
 
-      {/* Sticky Footer: Capital Check & Buka Lapau CTA */}
-      <footer className="shrink-0 space-y-2.5 border-t border-[#E7E0D6] bg-white px-5 py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="space-y-0.5">
-            <p className="text-[#57534E]">
-              Biaya Bahan 1 Hari vs Kas Tersedia{' '}
-              <span className="text-[11px] text-[#57534E] tabular-nums">
-                (Ops tetap {formatRupiah(DAILY_FIXED_OPS)}/hari)
-              </span>
-            </p>
-            <p className="text-sm font-bold text-[#1C1917] tabular-nums">
-              <span
-                className={
-                  validation.dailyIngredientCost > cash ? 'text-[#B91C1C]' : 'text-[#8B1E1E]'
-                }
-              >
-                {formatRupiah(validation.dailyIngredientCost)}
-              </span>{' '}
-              <span className="font-normal text-[#57534E]">/ {formatRupiah(cash)}</span>
-            </p>
-          </div>
-
+      {/* Sticky Footer: Meteran Modal & Buka Lapau */}
+      <footer className="shrink-0 space-y-2 border-t border-[#E7E0D6] bg-white px-4 py-3 sm:px-5">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-4">
+          <CapitalMeter
+            dailyCost={validation.dailyIngredientCost}
+            cash={cash}
+            invalid={!validation.valid}
+          />
           <Button
             type="button"
             disabled={!validation.valid}
             onClick={() => onSubmit(portions)}
-            className="h-10 rounded-xl bg-[#8B1E1E] px-5 text-sm font-bold text-white shadow-sm hover:bg-[#731818] disabled:bg-[#D6CEC2] disabled:text-[#57534E]"
+            className={cn(
+              'relative h-12 shrink-0 overflow-hidden rounded-2xl bg-[#8B1E1E] px-6 text-base font-extrabold text-white shadow-md transition active:scale-95 hover:bg-[#731818] disabled:bg-[#D6CEC2] disabled:text-[#57534E] disabled:shadow-none motion-reduce:transition-none',
+              validation.valid && 'morning-cta-shine',
+            )}
           >
-            <Store className="size-4 text-[#F7DC98]" />
+            <Store className="size-5 text-[#F7DC98]" />
             Buka Lapau!
           </Button>
         </div>
-
-        {/* Working capital bar */}
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E7E0D6]">
-          <div
-            className={cn(
-              'h-full rounded-full transition-all',
-              validation.dailyIngredientCost > cash
-                ? 'bg-[#B91C1C]'
-                : cashUsagePct > 70
-                  ? 'bg-[#C89B3C]'
-                  : 'bg-emerald-600',
-            )}
-            style={{ width: `${cashUsagePct}%` }}
-          />
-        </div>
-
+        <p className="text-[10px] text-[#57534E] tabular-nums">
+          Ops tetap {formatRupiah(DAILY_FIXED_OPS)}/hari dipotong otomatis.
+        </p>
         {!validation.valid && validation.error && (
-          <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#B91C1C]">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-[#B91C1C]"
+          >
             <AlertTriangle className="size-4 shrink-0" />
             <span>{validation.error}</span>
           </div>
