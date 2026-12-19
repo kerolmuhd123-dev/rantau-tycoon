@@ -36,7 +36,7 @@ function ProfitPlate({ settlement }: { settlement: MatoSettlement }) {
   const starts = slices.map((_, i) => slices.slice(0, i).reduce((sum, s) => sum + s.pct, 0));
   return (
     <div className="flex items-center gap-4">
-      <svg viewBox="0 0 100 100" className="size-28 shrink-0 -rotate-90" aria-hidden>
+      <svg viewBox="0 0 100 100" className="size-20 shrink-0 -rotate-90 sm:size-28" aria-hidden>
         {/* bibir piring */}
         <circle cx="50" cy="50" r="48" fill="#FDF8EC" stroke="#E8D49E" strokeWidth="2" />
         <circle cx="50" cy="50" r={r} fill="none" stroke="#F5EFE6" strokeWidth="16" />
@@ -62,12 +62,14 @@ function ProfitPlate({ settlement }: { settlement: MatoSettlement }) {
         })}
         <circle cx="50" cy="50" r="24" fill="#FFFFFF" stroke="#E8D49E" strokeWidth="1.5" />
       </svg>
-      <ul className="min-w-0 space-y-1 text-xs tabular-nums">
+      <ul className="min-w-0 flex-1 space-y-1.5 text-xs tabular-nums">
         {slices.map((slice) => (
-          <li key={slice.key} className="flex items-center gap-2">
-            <span className="size-2.5 shrink-0 rounded-full" style={{ background: SLICE_COLOR[slice.key] }} />
-            <span className="text-[#57534E]">{slice.label}</span>
-            <span className="ml-auto pl-2 font-bold text-[#1C1917]">{formatRupiah(slice.amount)}</span>
+          <li key={slice.key} className="flex items-start gap-2">
+            <span className="mt-1 size-2.5 shrink-0 rounded-full" style={{ background: SLICE_COLOR[slice.key] }} />
+            <div className="min-w-0 sm:flex sm:flex-1 sm:items-center sm:gap-3">
+              <p className="text-[#57534E]">{slice.label}</p>
+              <p className="font-bold whitespace-nowrap text-[#1C1917] sm:ml-auto">{formatRupiah(slice.amount)}</p>
+            </div>
           </li>
         ))}
       </ul>
@@ -123,14 +125,14 @@ export function SettlementHero({ isGameOver, settlement, katoCorrectCount, katoT
               <CountUp
                 value={settlement.netProfit}
                 className={cn(
-                  'block text-xl font-black sm:text-2xl',
+                  'block whitespace-nowrap text-lg font-black sm:text-2xl',
                   settlement.netProfit < 0 ? 'text-[#B91C1C]' : 'text-[#1C1917]',
                 )}
               />
             </div>
             <div>
               <p className="text-[11px] font-semibold tracking-wide text-[#57534E] uppercase">Nilai 1 Mato</p>
-              <CountUp value={settlement.valuePerMato} className="block text-xl font-black text-[#8B1E1E] sm:text-2xl" />
+              <CountUp value={settlement.valuePerMato} className="block whitespace-nowrap text-lg font-black text-[#8B1E1E] sm:text-2xl" />
             </div>
           </div>
 
