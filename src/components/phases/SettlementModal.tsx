@@ -55,6 +55,8 @@ export interface SettlementFinancialInput {
   totalIngredientCost: number;
   totalFixedOpsCost: number;
   totalOtherNetRp: number;
+  /** [Eksperimen Toko] Biaya Investasi Usaha (belanja perabot). */
+  totalUpgradeCost?: number;
   employees: EmployeeState[];
 }
 
@@ -127,11 +129,13 @@ function defaultCalculateSettlement(
   input: SettlementFinancialInput & { ownerSharePct?: number },
 ): MatoSettlement {
   const ownerSharePct = input.ownerSharePct ?? DEFAULT_OWNER_SHARE_PCT;
+  const totalUpgradeCost = Math.max(0, Math.round(input.totalUpgradeCost ?? 0));
   const grossProfit = Math.round(
     input.totalSalesRevenue -
       input.totalIngredientCost -
       input.totalFixedOpsCost +
-      input.totalOtherNetRp,
+      input.totalOtherNetRp -
+      totalUpgradeCost,
   );
   const zakatAmount =
     grossProfit > 0 ? Math.round(grossProfit * ZAKAT_RATE) : 0;
@@ -167,6 +171,7 @@ function defaultCalculateSettlement(
     totalIngredientCost: input.totalIngredientCost,
     totalFixedOpsCost: input.totalFixedOpsCost,
     totalOtherNetRp: input.totalOtherNetRp,
+    totalUpgradeCost,
     grossProfit,
     zakatAmount,
     netProfit,
@@ -190,6 +195,7 @@ function extractFinancialInput(
       totalIngredientCost: settlement.totalIngredientCost,
       totalFixedOpsCost: settlement.totalFixedOpsCost,
       totalOtherNetRp: settlement.totalOtherNetRp,
+      totalUpgradeCost: settlement.totalUpgradeCost ?? 0,
       employees: settlement.employees.map((e) => ({
         id: e.id,
         name: e.name,
@@ -518,6 +524,12 @@ function SettlementBody({
                   )}
                 >
                   {formatSignedRupiah(activeSettlement.totalOtherNetRp)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-[#57534E]">Biaya Investasi Usaha (Perabot)</dt>
+                <dd className="font-medium text-[#B91C1C]">
+                  -{formatRupiah(activeSettlement.totalUpgradeCost ?? 0)}
                 </dd>
               </div>
 

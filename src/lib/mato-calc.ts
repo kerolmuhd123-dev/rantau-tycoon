@@ -15,6 +15,8 @@ export interface MatoSettlementInput {
   /** Tip dialog + `event.cashDelta` (tanpa panjar). */
   totalOtherNetRp: number;
   employees: EmployeeState[];
+  /** [Eksperimen Toko] Biaya Investasi Usaha (belanja perabot), mengurangi grossProfit. */
+  totalUpgradeCost?: number;
   /** Persentase bagian Pemodal (default 50; simulasi 55). */
   ownerSharePct?: number;
 }
@@ -32,7 +34,9 @@ export function calculateMatoSettlement(input: MatoSettlementInput): MatoSettlem
   } = input;
   const ownerSharePct = clampPct(input.ownerSharePct ?? DEFAULT_OWNER_SHARE_PCT);
 
-  const grossProfit = totalSalesRevenue - totalIngredientCost - totalFixedOpsCost + totalOtherNetRp;
+  const totalUpgradeCost = Math.max(0, Math.round(input.totalUpgradeCost ?? 0));
+  const grossProfit =
+    totalSalesRevenue - totalIngredientCost - totalFixedOpsCost + totalOtherNetRp - totalUpgradeCost;
   const zakatAmount = grossProfit > 0 ? Math.round(grossProfit * ZAKAT_RATE) : 0;
   const netProfit = grossProfit - zakatAmount;
   const ownerShare = netProfit > 0 ? Math.round(netProfit * (ownerSharePct / 100)) : 0;
@@ -62,6 +66,7 @@ export function calculateMatoSettlement(input: MatoSettlementInput): MatoSettlem
     totalIngredientCost,
     totalFixedOpsCost,
     totalOtherNetRp,
+    totalUpgradeCost,
     grossProfit,
     zakatAmount,
     netProfit,
