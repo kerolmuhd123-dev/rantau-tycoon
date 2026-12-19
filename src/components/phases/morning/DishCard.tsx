@@ -100,8 +100,17 @@ export function DishCard({
     countRef.current = count;
   }, [count]);
 
-  const dec = useCallback(() => onChange(Math.max(0, countRef.current - step)), [onChange, step]);
-  const inc = useCallback(() => onChange(Math.min(cap, countRef.current + step)), [onChange, cap, step]);
+  // countRef diperbarui langsung agar klik cepat / tekan-tahan tidak membaca nilai lama.
+  const applyDelta = useCallback(
+    (delta: number) => {
+      const next = Math.max(0, Math.min(cap, countRef.current + delta));
+      countRef.current = next;
+      onChange(next);
+    },
+    [onChange, cap],
+  );
+  const dec = useCallback(() => applyDelta(-step), [applyDelta, step]);
+  const inc = useCallback(() => applyDelta(step), [applyDelta, step]);
   const decHandlers = useHoldRepeat(dec);
   const incHandlers = useHoldRepeat(inc);
 

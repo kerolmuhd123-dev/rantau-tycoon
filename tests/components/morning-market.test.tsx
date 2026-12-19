@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MorningModal, type MorningModalProps } from '@/components/phases/MorningModal';
 import {
   getCapitalMeter,
@@ -134,6 +134,16 @@ describe('MorningModal — Pasar Pagi', () => {
     expect(
       (screen.getByRole('button', { name: /Kurangi 5 porsi Rendang Daging/i }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it('rapid consecutive taps on + each add 5 portions', () => {
+    renderModal({ initialPortions: portionsOf(10) });
+    const plus = screen.getByRole('button', { name: /Tambah 5 porsi Rendang Daging/i });
+    // Klik native beruntun dalam satu batch (tanpa render di antaranya), seperti tekan-tahan.
+    act(() => {
+      for (let i = 0; i < 4; i += 1) plus.click();
+    });
+    expect(screen.getByTestId('portion-count-rendang').textContent).toContain('30');
   });
 
   it('cannot exceed the portion cap including the Dapur bonus', () => {
