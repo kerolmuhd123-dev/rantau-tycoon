@@ -40,6 +40,7 @@ import type {
   DialogueRequest,
   DialogueResponse,
   DishId,
+  GeneratedDialogueOpening,
   KatoGrade,
   KatoStyle,
   LoreId,
@@ -124,7 +125,7 @@ const MOOD_FRAME: Record<
   upset: {
     ring: 'border-red-500 ring-4 ring-red-200/80 bg-red-50',
     badge: 'bg-[#B91C1C] text-white',
-    label: 'Kecewa',
+    label: 'Tersinggung / Marah',
     Icon: Frown,
   },
 };
@@ -169,6 +170,12 @@ export interface DialogueModalProps {
   round: number;
   day: number;
   unlockedLoreIds: LoreId[];
+  /** Sapaan dinamis hasil prefetch batch AI (opsional; fallback ke `data/scenarios.json`). */
+  dynamicOpening?: GeneratedDialogueOpening | null;
+  /** `true` jika sapaan dinamis berasal dari fallback (`Mode Cadangan`). */
+  openingIsFallback?: boolean;
+  /** `true` jika prefetch batch AI masih berlangsung saat pemain mengklik `!` cepat. */
+  openingLoading?: boolean;
   onComplete: (result: DialogueResponse) => void;
   onCancel?: () => void;
   /** Opsional override untuk pengujian; default memanggil `POST /api/ai/dialogue`. */
@@ -180,6 +187,8 @@ interface DialogueModalBodyProps {
   round: number;
   day: number;
   unlockedLoreIds: LoreId[];
+  openingIsFallback: boolean;
+  openingLoading: boolean;
   onComplete: (result: DialogueResponse) => void;
   onCancel?: () => void;
   submitDialogue: (request: DialogueRequest) => Promise<DialogueResponse>;
@@ -190,6 +199,8 @@ function DialogueModalBody({
   round,
   day,
   unlockedLoreIds,
+  openingIsFallback,
+  openingLoading,
   onComplete,
   onCancel,
   submitDialogue,
@@ -215,6 +226,7 @@ function DialogueModalBody({
       : null;
 
   const canSubmit =
+    !openingLoading &&
     !isSubmitting &&
     chosenKatoStyle !== null &&
     playerMessage.trim().length > 0;
@@ -283,7 +295,7 @@ function DialogueModalBody({
             </Badge>
           </div>
 
-          {result?.isFallback && (
+          {(result?.isFallback || (!result && openingIsFallback)) && (
             <Badge
               variant="outline"
               className="border-amber-300 bg-amber-50 text-amber-900"
@@ -342,11 +354,18 @@ function DialogueModalBody({
             <p className="text-[11px] font-semibold tracking-wider text-[#9A7424] uppercase">
               {result ? 'Tanggapan Pelanggan' : 'Sapaan Pelanggan'}
             </p>
-            <blockquote className="rounded-xl bg-[#FAF8F5] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] ring-1 ring-[#E7E0D6]">
-              &ldquo;{result ? result.npcReply : scenario.openingLine}&rdquo;
-            </blockquote>
+            {openingLoading && !result ? (
+              <div className="flex items-center justify-center gap-2 rounded-xl bg-[#FAF8F5] px-3.5 py-4 text-xs text-[#57534E] ring-1 ring-[#E7E0D6] sm:justify-start">
+                <Loader2 className="size-4 animate-spin text-[#8B1E1E]" />
+                <span>Pelanggan sedang menyapa…</span>
+              </div>
+            ) : (
+              <blockquote className="rounded-xl bg-[#FAF8F5] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] ring-1 ring-[#E7E0D6]">
+                &ldquo;{result ? result.npcReply : scenario.openingLine}&rdquo;
+              </blockquote>
+            )}
 
-            {!result && (
+            {!result && !openingLoading && (
               <div className="pt-0.5">
                 <Button
                   type="button"
@@ -439,27 +458,33 @@ function DialogueModalBody({
                 <p className="text-[11px] font-medium text-[#57534E]">
                   Saran Cepat Opsional (urutan diacak — bisa disunting sebelum dikirim):
                 </p>
-                <div className="flex flex-col gap-1.5">
-                  {shuffledReplies.map((reply, idx) => {
-                    const isPicked = playerMessage.trim() === reply.trim();
-                    return (
-                      <button
-                        key={`${scenario.id}-qr-${idx}`}
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => setPlayerMessage(reply)}
-                        className={cn(
-                          'rounded-lg border px-3 py-2 text-left text-xs leading-relaxed transition-colors',
-                          isPicked
-                            ? 'border-[#C89B3C] bg-[#FDF8EC] font-medium text-[#1C1917]'
-                            : 'border-[#E7E0D6] bg-white text-[#57534E] hover:border-[#C89B3C]/70 hover:bg-[#FAF8F5] hover:text-[#1C1917]',
-                        )}
-                      >
-                        &ldquo;{reply}&rdquo;
-                      </button>
-                    );
-                  })}
-                </div>
+                {openingLoading ? (
+                  <p className="rounded-lg border border-dashed border-[#E7E0D6] bg-white px-3 py-2 text-xs text-[#57534E]">
+                    Menyiapkan saran balasan yang sesuai situasi lapau…
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {shuffledReplies.map((reply, idx) => {
+                      const isPicked = playerMessage.trim() === reply.trim();
+                      return (
+                        <button
+                          key={`${scenario.id}-qr-${idx}`}
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={() => setPlayerMessage(reply)}
+                          className={cn(
+                            'rounded-lg border px-3 py-2 text-left text-xs leading-relaxed transition-colors',
+                            isPicked
+                              ? 'border-[#C89B3C] bg-[#FDF8EC] font-medium text-[#1C1917]'
+                              : 'border-[#E7E0D6] bg-white text-[#57534E] hover:border-[#C89B3C]/70 hover:bg-[#FAF8F5] hover:text-[#1C1917]',
+                          )}
+                        >
+                          &ldquo;{reply}&rdquo;
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -614,24 +639,40 @@ export function DialogueModal({
   round,
   day,
   unlockedLoreIds,
+  dynamicOpening = null,
+  openingIsFallback = false,
+  openingLoading = false,
   onComplete,
   onCancel,
   submitDialogue = defaultSubmitDialogue,
 }: DialogueModalProps) {
-  const scenario =
+  const baseScenario =
     (scenarioId ? SCENARIOS.find((s) => s.id === scenarioId) : null) ??
     SCENARIOS[0] ??
     null;
+
+  const scenario: ScenarioRecord | null = baseScenario
+    ? dynamicOpening
+      ? {
+          ...baseScenario,
+          openingLine: dynamicOpening.openingLine,
+          contextHint: dynamicOpening.contextHint,
+          quickReplies: dynamicOpening.quickReplies,
+        }
+      : baseScenario
+    : null;
 
   return (
     <Dialog open={open && scenario !== null} disablePointerDismissal>
       {open && scenario && (
         <DialogueModalBody
-          key={`${scenario.id}-${round}-${day}`}
+          key={`${scenario.id}-${round}-${day}-${dynamicOpening?.topicTag ?? 'static'}`}
           scenario={scenario}
           round={round}
           day={day}
           unlockedLoreIds={unlockedLoreIds}
+          openingIsFallback={openingIsFallback}
+          openingLoading={openingLoading}
           onComplete={onComplete}
           onCancel={onCancel}
           submitDialogue={submitDialogue}

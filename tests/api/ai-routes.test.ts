@@ -8,15 +8,29 @@ vi.mock('@/lib/ai/gemini', async (importOriginal) => ({
 
 import { generateStructuredJson, AiTimeoutError } from '@/lib/ai/gemini';
 import { POST as dialoguePOST } from '@/app/api/ai/dialogue/route';
+import { POST as dialogueOpeningPOST } from '@/app/api/ai/dialogue-opening/route';
 import { POST as eventPOST } from '@/app/api/ai/event/route';
 import { POST as evaluatePOST } from '@/app/api/ai/evaluate/route';
 import {
+  dialogueOpeningResponseSchema,
   dialogueResponseSchema,
   eventResponseSchema,
   evaluateResponseSchema,
 } from '@/lib/schemas';
-import { buildDialogueFallback, buildEventFallback, buildEvaluateFallback } from '@/lib/ai/fallbacks';
-import type { DialogueRequest, EvaluateRequest, EventRequest } from '@/lib/types';
+import {
+  buildDialogueFallback,
+  buildDialogueOpeningFallback,
+  buildEventFallback,
+  buildEvaluateFallback,
+  isDisrespectfulMessage,
+} from '@/lib/ai/fallbacks';
+import scenariosData from '../../data/scenarios.json';
+import type {
+  DialogueOpeningRequest,
+  DialogueRequest,
+  EvaluateRequest,
+  EventRequest,
+} from '@/lib/types';
 
 const mockedGemini = vi.mocked(generateStructuredJson);
 
@@ -149,20 +163,71 @@ describe('POST /api/ai/dialogue', () => {
     expect(body.unlockLoreId).toBe('lore-rendang');
   });
 
-  it('a "keliru" grade unlocks no card, pays no tip, and never raises reputation', async () => {
+  it('a "keliru" grade unlocks no card, pays no tip, forces upset mood, and applies negative reputation', async () => {
     mockedGemini.mockResolvedValue({
       npcReply: 'Baa kok baitu caro mangecek ka urang tuo?',
       katoGrade: 'keliru',
       culturalScore: 20,
-      mood: 'upset',
+      mood: 'neutral',
       reputationDelta: 5,
       bonusTipRp: 50_000,
       learningNote: 'Gunakan Kato Mandaki kepada Datuak.',
       unlockLoreId: 'lore-rendang',
     });
     const body = await (await post(dialoguePOST, { ...dialogueReq, chosenKatoStyle: 'mandata' })).json();
-    expect(body).toMatchObject({ isFallback: false, unlockLoreId: null, bonusTipRp: 0 });
-    expect(body.reputationDelta).toBeLessThanOrEqual(0);
+    expect(body).toMatchObject({ isFallback: false, katoGrade: 'keliru', mood: 'upset', unlockLoreId: null, bonusTipRp: 0 });
+    expect(body.reputationDelta).toBeLessThanOrEqual(-4);
+  });
+
+  it('forces upset/keliru when playerMessage is rude or impolite even if AI returned neutral or player picked right kato', async () => {
+    mockedGemini.mockResolvedValue({
+      npcReply: 'Baiklah, mungkin kamu sedang sibuk.',
+      katoGrade: 'kurang_tepat',
+      culturalScore: 55,
+      mood: 'neutral',
+      reputationDelta: 0,
+      bonusTipRp: 0,
+      learningNote: 'Sebaiknya lebih sopan.',
+      unlockLoreId: 'lore-rendang',
+    });
+
+    const rudeToDatuak = await (
+      await post(dialoguePOST, {
+        ...dialogueReq,
+        chosenKatoStyle: 'mandata',
+        playerMessage: 'Ah ribet amat pak, bodo amat sama adat, cepetan makan aja!',
+      })
+    ).json();
+    expect(rudeToDatuak).toMatchObject({
+      isFallback: false,
+      katoGrade: 'keliru',
+      mood: 'upset',
+      bonusTipRp: 0,
+      unlockLoreId: null,
+    });
+    expect(rudeToDatuak.reputationDelta).toBeLessThanOrEqual(-5);
+
+    // Bahkan kalau tombol Kato Mandaki benar, teks kasar tetap keliru + upset
+    const rudeRightTag = await (
+      await post(dialoguePOST, {
+        ...dialogueReq,
+        chosenKatoStyle: 'mandaki',
+        playerMessage: 'Pergi sana, gak peduli dan jangan banyak tanya!',
+      })
+    ).json();
+    expect(rudeRightTag).toMatchObject({
+      isFallback: false,
+      katoGrade: 'keliru',
+      mood: 'upset',
+      bonusTipRp: 0,
+      unlockLoreId: null,
+    });
+    expect(rudeRightTag.reputationDelta).toBeLessThanOrEqual(-5);
+
+    // Prompt juga harus menegaskan mood upset & isi pesan sebagai penentu utama
+    const opts = mockedGemini.mock.calls[0][0];
+    expect(opts.systemPrompt).toContain('upset');
+    expect(opts.systemPrompt).toMatch(/isi.*utama/i);
   });
 
   it.each(failures)('test_dialogue_429_or_timeout_falls_back_cleanly (%s)', async (_label, error) => {
@@ -186,6 +251,132 @@ describe('POST /api/ai/dialogue', () => {
     expect((await post(dialoguePOST, '{oops', true)).status).toBe(400);
     expect((await post(dialoguePOST, { ...dialogueReq, playerMessage: '' })).status).toBe(400);
     expect(mockedGemini).not.toHaveBeenCalled();
+  });
+});
+
+const dialogueOpeningReq: DialogueOpeningRequest = {
+  round: 1,
+  day: 0,
+  cash: 15_000_000,
+  reputation: 58,
+  teamMorale: 80,
+  crowdMultiplier: 1.18,
+  highestPriceIngredient: 'cabai',
+  highestWasteDish: 'kakap',
+  unlockedLoreIds: [],
+  pastOpeningTopics: ['datuak-rendang-empat-unsur'],
+  customers: [
+    {
+      customerId: 'r1-sp-1-scn-datuak-rendang',
+      archetype: 'datuak',
+      expectedKatoStyle: 'mandaki',
+      dishId: 'rendang',
+      targetLoreId: 'lore-rendang',
+      fallbackScenarioId: 'scn-datuak-rendang',
+    },
+    {
+      customerId: 'r1-sp-2-scn-mhs-dendeng',
+      archetype: 'mahasiswa',
+      expectedKatoStyle: 'mandata',
+      dishId: 'dendeng',
+      targetLoreId: 'lore-dendeng',
+      fallbackScenarioId: 'scn-mhs-dendeng',
+    },
+  ],
+};
+
+describe('POST /api/ai/dialogue-opening', () => {
+  it('generates batch openings for multiple archetypes with live lapau context', async () => {
+    mockedGemini.mockResolvedValue({
+      openings: [
+        {
+          customerId: 'r1-sp-1-scn-datuak-rendang',
+          openingLine: 'Salamaik siang, Nak. Rami bana lapau ko hari gajian, padahal harago lado sadang malonjak. Baa caro anak mudo manjago marwah randang?',
+          contextHint: 'Datuak menanyakan keteguhan menjaga mutu rendang saat harga cabai melonjak (Kato Mandaki).',
+          quickReplies: [
+            'Salamaik siang, Datuak. Walau lado maha, kami tatap manjago takaran rempah jo santan supayo raso randang indak barubah.',
+            'Siang Pak, kami usahakan bumbunya tetap pas meski cabai mahal.',
+            'Ribet amat Pak, yang penting laku aja lah.',
+          ],
+          topicTag: 'datuak-cabai-mahal-mutu-randang',
+        },
+        {
+          customerId: 'r1-sp-2-scn-mhs-dendeng',
+          openingLine: 'Eh kawan, gila rame banget hari ini! Harga cabai lagi naik nih, Dendeng Balado di sini masih pedas nampol kan?',
+          contextHint: 'Mahasiswa sebaya mengobrol akrab soal Dendeng Balado saat harga cabai naik (Kato Mandata).',
+          quickReplies: [
+            'Aman kawan! Walau cabai lagi tinggi, sambal lado Dendeng Balado kami tetap segar biar semangat perantau gak kendor.',
+            'Masih pedas kok, silakan dicoba saja.',
+            'Kalau takut mahal nggak usah pesan dendeng lah.',
+          ],
+          topicTag: 'mhs-cabai-dendeng-ramai',
+        },
+      ],
+    });
+
+    const res = await post(dialogueOpeningPOST, dialogueOpeningReq);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(dialogueOpeningResponseSchema.parse(body)).toEqual(body);
+    expect(body.isFallback).toBe(false);
+    expect(body.openings).toHaveLength(2);
+    expect(body.openings[0].customerId).toBe('r1-sp-1-scn-datuak-rendang');
+    expect(body.openings[1].customerId).toBe('r1-sp-2-scn-mhs-dendeng');
+
+    const opts = mockedGemini.mock.calls[0][0];
+    expect(opts.timeoutMs).toBe(10_000);
+    expect(opts.userPrompt).toContain('Cabai Merah');
+    expect(opts.userPrompt).toContain('datuak-rendang-empat-unsur');
+    expect(opts.userPrompt).toContain('Gulai Kepala Kakap');
+  });
+
+  it('fills any missing customer from scenarios.json if Gemini omits one customerId', async () => {
+    mockedGemini.mockResolvedValue({
+      openings: [
+        {
+          customerId: 'r1-sp-1-scn-datuak-rendang',
+          openingLine: 'Salamaik siang, Nak. Rami bana lapau ko!',
+          contextHint: 'Gunakan Kato Mandaki.',
+          quickReplies: ['Santun', 'Netral', 'Kasar'],
+          topicTag: 'datuak-ramai',
+        },
+      ],
+    });
+
+    const res = await post(dialogueOpeningPOST, dialogueOpeningReq);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.openings).toHaveLength(2);
+    expect(body.openings[0].openingLine).toContain('Rami bana');
+    expect(body.openings[1].customerId).toBe('r1-sp-2-scn-mhs-dendeng');
+    expect(body.openings[1].quickReplies).toHaveLength(3);
+  });
+
+  it.each(failures)('falls back to curated scenarios.json on %s', async (_label, error) => {
+    mockedGemini.mockRejectedValue(error);
+    const res = await post(dialogueOpeningPOST, dialogueOpeningReq);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(dialogueOpeningResponseSchema.parse(body)).toEqual(body);
+    expect(body.isFallback).toBe(true);
+    expect(body.openings).toHaveLength(2);
+    expect(body.openings[0].topicTag).toBe('scn-datuak-rendang');
+    expect(body.openings[1].topicTag).toBe('scn-mhs-dendeng');
+  });
+
+  it('returns 400 for invalid request without calling Gemini', async () => {
+    expect((await post(dialogueOpeningPOST, { ...dialogueOpeningReq, customers: [] })).status).toBe(400);
+    expect(mockedGemini).not.toHaveBeenCalled();
+  });
+
+  it('never false-positives polite quickReplies from scenarios.json as disrespectful', () => {
+    for (const s of scenariosData) {
+      expect(isDisrespectfulMessage(s.quickReplies[0])).toBe(false);
+      expect(isDisrespectfulMessage(s.quickReplies[1])).toBe(false);
+    }
+    const fb = buildDialogueOpeningFallback(dialogueOpeningReq);
+    expect(fb.isFallback).toBe(true);
+    expect(fb.openings).toHaveLength(2);
   });
 });
 
@@ -317,6 +508,36 @@ describe('contextual fallbacks', () => {
 
     const alreadyUnlocked = buildDialogueFallback({ ...dialogueReq, unlockedLoreIds: ['lore-rendang'] });
     expect(alreadyUnlocked.unlockLoreId).toBeNull();
+  });
+
+  it('dialogue fallback returns upset and keliru when playerMessage is rude even with matching Kato tag', () => {
+    const rudeWrongTag = buildDialogueFallback({
+      ...dialogueReq,
+      chosenKatoStyle: 'mandata',
+      playerMessage: 'Ribet banget sih, bodo amat gak peduli!',
+    });
+    expect(rudeWrongTag).toMatchObject({
+      isFallback: true,
+      katoGrade: 'keliru',
+      mood: 'upset',
+      bonusTipRp: 0,
+      unlockLoreId: null,
+    });
+    expect(rudeWrongTag.reputationDelta).toBeLessThanOrEqual(-5);
+
+    const rudeRightTag = buildDialogueFallback({
+      ...dialogueReq,
+      chosenKatoStyle: 'mandaki',
+      playerMessage: 'Ah males, pergi sana jangan cerewet!',
+    });
+    expect(rudeRightTag).toMatchObject({
+      isFallback: true,
+      katoGrade: 'keliru',
+      mood: 'upset',
+      bonusTipRp: 0,
+      unlockLoreId: null,
+    });
+    expect(rudeRightTag.reputationDelta).toBeLessThanOrEqual(-5);
   });
 
   it('dialogue fallback is valid for every archetype and kato combination', () => {

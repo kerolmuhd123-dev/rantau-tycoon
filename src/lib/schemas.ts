@@ -138,6 +138,50 @@ export const dialogueResponseSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
+// POST /api/ai/dialogue-opening (Batch Prefetch Sapaan Dinamis 4 Karakter)
+// ---------------------------------------------------------------------------
+const dialogueOpeningCustomerInputSchema = z.object({
+  customerId: z.string().trim().min(1).max(100),
+  archetype: z.enum(CUSTOMER_ARCHETYPES),
+  expectedKatoStyle: z.enum(KATO_STYLES),
+  dishId: z.enum(DISH_IDS),
+  targetLoreId: loreIdSchema,
+  fallbackScenarioId: z.string().trim().min(1).max(100),
+});
+
+export const dialogueOpeningRequestSchema = z.object({
+  round: z.number().int().min(1).max(MODE_CONFIG.full.totalRounds),
+  day: z.number().int().min(0).max(TOTAL_DAYS),
+  cash: z.number().int(),
+  reputation: z.number().min(STAT_MIN).max(STAT_MAX),
+  teamMorale: z.number().min(STAT_MIN).max(STAT_MAX),
+  crowdMultiplier: z.number().min(0.5).max(2),
+  highestPriceIngredient: z.enum(INGREDIENT_IDS),
+  highestWasteDish: z.enum(DISH_IDS).nullable(),
+  unlockedLoreIds: z.array(loreIdSchema).max(TOTAL_LORE_CARDS),
+  pastOpeningTopics: z
+    .array(z.string().trim().min(1).max(120))
+    .transform((topics) => topics.slice(-12)),
+  customers: z.array(dialogueOpeningCustomerInputSchema).min(1).max(4),
+});
+
+export const generatedDialogueOpeningSchema = z.object({
+  customerId: nonEmptyText,
+  openingLine: nonEmptyText,
+  contextHint: nonEmptyText,
+  quickReplies: z
+    .array(nonEmptyText)
+    .min(3)
+    .transform((items): [string, string, string] => [items[0], items[1], items[2]]),
+  topicTag: nonEmptyText,
+});
+
+export const dialogueOpeningResponseSchema = z.object({
+  isFallback: z.boolean(),
+  openings: z.array(generatedDialogueOpeningSchema).min(1),
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/ai/event
 // ---------------------------------------------------------------------------
 const employeeSummarySchema = z.object({

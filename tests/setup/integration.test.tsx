@@ -10,6 +10,8 @@ import {
 } from '@/game/event-bus';
 import { STORAGE_KEY, useGameStore } from '@/lib/store';
 import type {
+  DialogueOpeningRequest,
+  DialogueOpeningResponse,
   DialogueResponse,
   EvaluateResponse,
   EventResponse,
@@ -129,14 +131,50 @@ const MOCK_EVALUATE_LIVE: EvaluateResponse = {
   },
 };
 
-function installMockFetch() {
-  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+const MOCK_DIALOGUE_UPSET: DialogueResponse = {
+  isFallback: false,
+  npcReply: 'Astagfirullah, Nak! Baa kok kasa bana caro mangecek ka urang tuo?',
+  katoGrade: 'keliru',
+  culturalScore: 15,
+  mood: 'upset',
+  reputationDelta: -7,
+  bonusTipRp: 0,
+  learningNote: 'Isi balasan kasar terhadap Datuak tidak sesuai Kato Mandaki.',
+  unlockLoreId: null,
+};
+
+function installMockFetch(options: { upsetDialogue?: boolean } = {}) {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (url.includes('/api/ai/dialogue')) {
-      return new Response(JSON.stringify(MOCK_DIALOGUE_LIVE), {
+    if (url.includes('/api/ai/dialogue-opening')) {
+      const reqBody = JSON.parse(String(init?.body ?? '{}')) as DialogueOpeningRequest;
+      const resp: DialogueOpeningResponse = {
+        isFallback: false,
+        openings: reqBody.customers.map((c, idx) => ({
+          customerId: c.customerId,
+          openingLine: `[AI Dinamis Babak ${reqBody.round}] Halo dari ${c.archetype} soal ${c.dishId} saat ${reqBody.highestPriceIngredient} mahal #${idx + 1}`,
+          contextHint: `Petunjuk AI dinamis untuk ${c.archetype}`,
+          quickReplies: [
+            `Balasan santun AI #${idx + 1} untuk ${c.archetype}`,
+            `Balasan netral AI #${idx + 1}`,
+            `Balasan kasar AI #${idx + 1}`,
+          ],
+          topicTag: `topic-r${reqBody.round}-${c.archetype}-${idx + 1}`,
+        })),
+      };
+      return new Response(JSON.stringify(resp), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+    if (url.includes('/api/ai/dialogue')) {
+      return new Response(
+        JSON.stringify(options.upsetDialogue ? MOCK_DIALOGUE_UPSET : MOCK_DIALOGUE_LIVE),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
     }
     if (url.includes('/api/ai/event')) {
       return new Response(JSON.stringify(MOCK_EVENT_FALLBACK), {
@@ -388,6 +426,65 @@ describe('Task 11 Integration — Warm Modern Minang Theme, Layout & Full Demo L
       expect(serviceWaves.length).toBe(2);
     });
     expect(screen.getByText(/Dialog Spesial:/i)).toBeTruthy();
+
+    offStart();
+  });
+
+  it('prefetches dynamic AI dialogue openings on Buka Lapau, forwards dynamic openingLine, and shows Tersinggung / Marah on upset mood', async () => {
+    const fetchSpy = installMockFetch({ upsetDialogue: true });
+    const serviceWaves: ServiceCustomer[][] = [];
+    const offStart = gameEventBus.on('service:start', ({ customers }) => {
+      serviceWaves.push(customers);
+    });
+
+    render(<HomePage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Mode Demo Juri/i }));
+    await screen.findByText(/Pasar Pagi & Takar Masak Harian/i);
+    fireEvent.click(screen.getByRole('button', { name: /Buka Lapau!/i }));
+
+    await waitFor(() => {
+      expect(serviceWaves.length).toBe(1);
+    });
+
+    // Prefetch batch POST /api/ai/dialogue-opening otomatis dipanggil begitu masuk Fase Siang
+    await waitFor(() => {
+      expect(
+        fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/ai/dialogue-opening')),
+      ).toBe(true);
+    });
+
+    const firstSpecial = serviceWaves[0].find((c) => c.isSpecial)!;
+    act(() => {
+      gameEventBus.emit('customer:select', {
+        customerId: firstSpecial.id,
+        archetype: firstSpecial.archetype,
+        dishId: firstSpecial.dishId,
+        scenarioId: firstSpecial.scenarioId,
+      });
+    });
+
+    // Modal menampilkan sapaan AI dinamis (bukan statis) dan quickReplies dinamis
+    await screen.findByText(/\[AI Dinamis Babak 1\]/i);
+    expect(screen.getByText(/Balasan santun AI #1/i)).toBeTruthy();
+
+    // Ketik balasan kasar dengan tombol Mandata -> terima evaluasi upset & tampil badge Tersinggung / Marah
+    fireEvent.click(screen.getByRole('button', { name: /Kato Mandata/i }));
+    fireEvent.change(screen.getByLabelText(/Ketik Balasanmu/i), {
+      target: { value: 'Ah ribet amat pak, bodo amat!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Kirim Balasan/i }));
+
+    await screen.findByText(/Tersinggung \/ Marah/i);
+    expect(screen.getByText(/Kato Keliru/i)).toBeTruthy();
+
+    // Pastikan openingLine dinamis diteruskan ke POST /api/ai/dialogue
+    const dialogueCall = fetchSpy.mock.calls.find(
+      ([url]) => String(url).endsWith('/api/ai/dialogue'),
+    );
+    expect(dialogueCall).toBeDefined();
+    const sentPayload = JSON.parse(String(dialogueCall?.[1]?.body ?? '{}'));
+    expect(sentPayload.openingLine).toContain('[AI Dinamis Babak 1]');
 
     offStart();
   });

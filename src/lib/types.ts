@@ -192,6 +192,47 @@ export interface DialogueResponse {
 }
 
 // ---------------------------------------------------------------------------
+// 5b. Kontrak AI — POST /api/ai/dialogue-opening (Batch Prefetch Fase Siang)
+// ---------------------------------------------------------------------------
+export interface DialogueOpeningCustomerInput {
+  customerId: string;
+  archetype: CustomerArchetype;
+  expectedKatoStyle: KatoStyle;
+  dishId: DishId;
+  targetLoreId: LoreId;
+  fallbackScenarioId: string;
+}
+
+export interface DialogueOpeningRequest {
+  round: number;
+  day: number;
+  cash: number;
+  reputation: number;
+  teamMorale: number;
+  crowdMultiplier: number;
+  highestPriceIngredient: IngredientId;
+  /** `null` bila belum ada / tanpa sisa lauk. */
+  highestWasteDish: DishId | null;
+  unlockedLoreIds: LoreId[];
+  pastOpeningTopics: string[];
+  customers: DialogueOpeningCustomerInput[];
+}
+
+export interface GeneratedDialogueOpening {
+  customerId: string;
+  openingLine: string;
+  contextHint: string;
+  /** Tepat 3 saran cepat: indeks 0 santun/tepat, 1 netral, 2 kurang sopan/keliru. */
+  quickReplies: [string, string, string];
+  topicTag: string;
+}
+
+export interface DialogueOpeningResponse {
+  isFallback: boolean;
+  openings: GeneratedDialogueOpening[];
+}
+
+// ---------------------------------------------------------------------------
 // 6. Kontrak AI — POST /api/ai/event
 // ---------------------------------------------------------------------------
 export interface EventRequest {

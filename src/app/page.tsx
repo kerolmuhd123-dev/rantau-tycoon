@@ -31,20 +31,27 @@ import {
   DISHES,
   DISH_IDS,
   INITIAL_EMPLOYEES,
+  KATO_BY_ARCHETYPE,
 } from '@/lib/constants';
 import {
   calculateDishHpp,
+  findHighestPriceIngredient,
+  findHighestWasteDish,
   getDaysInRound,
   validateDailyPlan,
 } from '@/lib/game-engine';
 import { calculateMatoSettlement } from '@/lib/mato-calc';
+import { dialogueOpeningResponseSchema } from '@/lib/schemas';
 import { useGameStore } from '@/lib/store';
 import type {
   CustomerArchetype,
+  DialogueOpeningRequest,
   DialogueResponse,
   DishId,
   EventChoice,
   GameMode,
+  GameState,
+  GeneratedDialogueOpening,
   IngredientPriceMap,
   LoreId,
 } from '@/lib/types';
@@ -70,6 +77,7 @@ interface ScenarioEntry {
 }
 
 const SCENARIOS = scenariosData as unknown as ScenarioEntry[];
+const SCENARIO_BY_ID = new Map(SCENARIOS.map((s) => [s.id, s]));
 const TOTAL_MATO_POINTS = INITIAL_EMPLOYEES.reduce((sum, emp) => sum + emp.mato, 0);
 
 /** Pasangan arketipe per babak agar seluruh 4 Kato Nan Ampek muncul di Mode Demo 3 babak. */
@@ -216,9 +224,118 @@ export default function HomePage() {
   const [completedCustomerIds, setCompletedCustomerIds] = useState<string[]>([]);
   const [activeCustomer, setActiveCustomer] = useState<SelectedCustomer | null>(null);
   const [serviceCompleted, setServiceCompleted] = useState(false);
+  const [prefetchedOpenings, setPrefetchedOpenings] = useState<
+    Record<string, { opening: GeneratedDialogueOpening; isFallback: boolean }>
+  >({});
+  const [openingsLoading, setOpeningsLoading] = useState(false);
 
   const usedScenarioIdsRef = useRef<Set<string>>(new Set());
+  const pastOpeningTopicsRef = useRef<string[]>([]);
+  const openingAbortRef = useRef<AbortController | null>(null);
   const dispatchedWaveKeyRef = useRef<string | null>(null);
+
+  const clearPrefetchedOpenings = useCallback(() => {
+    openingAbortRef.current?.abort();
+    openingAbortRef.current = null;
+    setPrefetchedOpenings({});
+    setOpeningsLoading(false);
+  }, []);
+
+  /**
+   * Prefetch batch (Opsi A): 1 panggilan POST /api/ai/dialogue-opening untuk semua
+   * pelanggan spesial di babak ini, sambil sprite pelanggan berjalan masuk di Phaser.
+   */
+  const prefetchNoonOpenings = useCallback(
+    (wave: ServiceCustomer[], state: GameState) => {
+      openingAbortRef.current?.abort();
+      const specials = wave.filter((c) => c.isSpecial);
+      if (specials.length === 0) {
+        setPrefetchedOpenings({});
+        setOpeningsLoading(false);
+        return;
+      }
+
+      const controller = new AbortController();
+      openingAbortRef.current = controller;
+      setPrefetchedOpenings({});
+      setOpeningsLoading(true);
+
+      const latestSummary =
+        state.roundHistory.length > 0
+          ? state.roundHistory[state.roundHistory.length - 1]
+          : null;
+
+      const payload: DialogueOpeningRequest = {
+        round: state.round,
+        day: state.day,
+        cash: Math.round(state.cash),
+        reputation: Math.max(0, Math.min(100, Math.round(state.reputation))),
+        teamMorale: Math.max(0, Math.min(100, Math.round(state.teamMorale))),
+        crowdMultiplier: state.crowdMultiplier,
+        highestPriceIngredient: findHighestPriceIngredient(state.marketPrices),
+        highestWasteDish: findHighestWasteDish(latestSummary),
+        unlockedLoreIds: state.unlockedLoreIds,
+        pastOpeningTopics: pastOpeningTopicsRef.current.slice(-12),
+        customers: specials.map((c) => {
+          const fallback = SCENARIO_BY_ID.get(c.scenarioId) ?? SCENARIOS[0];
+          return {
+            customerId: c.id,
+            archetype: c.archetype,
+            expectedKatoStyle: KATO_BY_ARCHETYPE[c.archetype],
+            dishId: c.dishId,
+            targetLoreId: fallback.targetLoreId,
+            fallbackScenarioId: fallback.id,
+          };
+        }),
+      };
+
+      void (async () => {
+        try {
+          const response = await fetch('/api/ai/dialogue-opening', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+          if (!response.ok || controller.signal.aborted) return;
+          const raw: unknown = await response.json();
+          const parsed = dialogueOpeningResponseSchema.safeParse(raw);
+          if (!parsed.success || controller.signal.aborted) return;
+
+          const nextMap: Record<
+            string,
+            { opening: GeneratedDialogueOpening; isFallback: boolean }
+          > = {};
+          const nextTopics = [...pastOpeningTopicsRef.current];
+          for (const opening of parsed.data.openings) {
+            nextMap[opening.customerId] = {
+              opening,
+              isFallback: parsed.data.isFallback,
+            };
+            if (!nextTopics.includes(opening.topicTag)) {
+              nextTopics.push(opening.topicTag);
+            }
+          }
+          pastOpeningTopicsRef.current = nextTopics.slice(-20);
+          setPrefetchedOpenings(nextMap);
+        } catch {
+          // Abort / gangguan jaringan → DialogueModal otomatis pakai fallback data/scenarios.json.
+        } finally {
+          if (!controller.signal.aborted) {
+            setOpeningsLoading(false);
+          }
+        }
+      })();
+    },
+    [],
+  );
+
+  // Batalkan prefetch yang masih berjalan saat komponen unmount.
+  useEffect(() => {
+    return () => {
+      openingAbortRef.current?.abort();
+    };
+  }, []);
 
   // Pulihkan auto-save localStorage sekali di sisi klien (SSR-safe, pulih otomatis jika korup).
   useEffect(() => {
@@ -316,7 +433,9 @@ export default function HomePage() {
   const handleStartGame = useCallback(
     (selectedMode: GameMode) => {
       usedScenarioIdsRef.current.clear();
+      pastOpeningTopicsRef.current = [];
       dispatchedWaveKeyRef.current = null;
+      clearPrefetchedOpenings();
       setPreviousPrices(undefined);
       setServiceWave([]);
       setCompletedCustomerIds([]);
@@ -327,12 +446,13 @@ export default function HomePage() {
       startNewGame(selectedMode);
       setShowTitle(false);
     },
-    [startNewGame],
+    [clearPrefetchedOpenings, startNewGame],
   );
 
   const handleContinueGame = useCallback(() => {
     const s = useGameStore.getState();
     dispatchedWaveKeyRef.current = null;
+    clearPrefetchedOpenings();
     setActiveCustomer(null);
     setCompletedCustomerIds([]);
     setServiceCompleted(false);
@@ -352,19 +472,21 @@ export default function HomePage() {
         }
       }
       setServiceWave(wave);
+      prefetchNoonOpenings(wave, s);
     } else {
       setServiceWave([]);
     }
     setShowTitle(false);
-  }, []);
+  }, [clearPrefetchedOpenings, prefetchNoonOpenings]);
 
   const handleReturnTitle = useCallback(() => {
     dispatchedWaveKeyRef.current = null;
+    clearPrefetchedOpenings();
     setActiveCustomer(null);
     setSceneReady(false);
     setTamboOpen(false);
     setShowTitle(true);
-  }, []);
+  }, [clearPrefetchedOpenings]);
 
   const handleMorningSubmit = useCallback(
     (portions: Record<DishId, number>) => {
@@ -390,8 +512,9 @@ export default function HomePage() {
       setActiveCustomer(null);
       setCompletedCustomerIds([]);
       setServiceWave(wave);
+      prefetchNoonOpenings(wave, s);
     },
-    [submitMorningPlan],
+    [prefetchNoonOpenings, submitMorningPlan],
   );
 
   const handleDialogueComplete = useCallback(
@@ -429,18 +552,21 @@ export default function HomePage() {
     (choice: EventChoice) => {
       setPreviousPrices({ ...marketPrices });
       dispatchedWaveKeyRef.current = null;
+      clearPrefetchedOpenings();
       setServiceWave([]);
       setCompletedCustomerIds([]);
       setServiceCompleted(false);
       setActiveCustomer(null);
       applyEveningChoice(choice);
     },
-    [marketPrices, applyEveningChoice],
+    [clearPrefetchedOpenings, marketPrices, applyEveningChoice],
   );
 
   const handlePlayAgain = useCallback(() => {
     usedScenarioIdsRef.current.clear();
+    pastOpeningTopicsRef.current = [];
     dispatchedWaveKeyRef.current = null;
+    clearPrefetchedOpenings();
     setPreviousPrices(undefined);
     setServiceWave([]);
     setCompletedCustomerIds([]);
@@ -450,7 +576,7 @@ export default function HomePage() {
     setTamboOpen(false);
     resetGame();
     setShowTitle(true);
-  }, [resetGame]);
+  }, [clearPrefetchedOpenings, resetGame]);
 
   if (showTitle) {
     return (
@@ -581,6 +707,20 @@ export default function HomePage() {
         round={round}
         day={day}
         unlockedLoreIds={unlockedLoreIds}
+        dynamicOpening={
+          activeCustomer
+            ? prefetchedOpenings[activeCustomer.customerId]?.opening ?? null
+            : null
+        }
+        openingIsFallback={
+          activeCustomer
+            ? prefetchedOpenings[activeCustomer.customerId]?.isFallback ?? false
+            : false
+        }
+        openingLoading={
+          openingsLoading &&
+          Boolean(activeCustomer && !prefetchedOpenings[activeCustomer.customerId])
+        }
         onComplete={handleDialogueComplete}
       />
 

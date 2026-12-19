@@ -23,6 +23,8 @@ import {
 } from '@/lib/constants';
 import {
   clampEventEffects,
+  dialogueOpeningRequestSchema,
+  dialogueOpeningResponseSchema,
   dialogueResponseSchema,
   eventResponseSchema,
   evaluateResponseSchema,
@@ -31,6 +33,8 @@ import {
   evaluateRequestSchema,
 } from '@/lib/schemas';
 import type {
+  DialogueOpeningRequest,
+  DialogueOpeningResponse,
   DialogueRequest,
   DialogueResponse,
   EventRequest,
@@ -400,10 +404,78 @@ describe('evaluateResponseSchema', () => {
 
 describe('response schemas are usable as Gemini responseJsonSchema', () => {
   it('converts to JSON Schema (io: input) without throwing', () => {
-    for (const schema of [dialogueResponseSchema, eventResponseSchema, evaluateResponseSchema]) {
+    for (const schema of [
+      dialogueResponseSchema,
+      dialogueOpeningResponseSchema,
+      eventResponseSchema,
+      evaluateResponseSchema,
+    ]) {
       const json = z.toJSONSchema(schema, { io: 'input' });
       expect(json.type).toBe('object');
     }
+  });
+});
+
+describe('dialogueOpening schemas', () => {
+  const openingReqExample = {
+    round: 1,
+    day: 0,
+    cash: 15_000_000,
+    reputation: 50,
+    teamMorale: 75,
+    crowdMultiplier: 1.15,
+    highestPriceIngredient: 'cabai',
+    highestWasteDish: null,
+    unlockedLoreIds: [],
+    pastOpeningTopics: ['datuak-rendang-dasar'],
+    customers: [
+      {
+        customerId: 'r1-sp-1-scn-datuak-rendang',
+        archetype: 'datuak',
+        expectedKatoStyle: 'mandaki',
+        dishId: 'rendang',
+        targetLoreId: 'lore-rendang',
+        fallbackScenarioId: 'scn-datuak-rendang',
+      },
+    ],
+  };
+
+  it('parses valid dialogue opening request and response and trims quickReplies to 3', () => {
+    expect(dialogueOpeningRequestSchema.parse(openingReqExample)).toEqual(openingReqExample);
+
+    const parsed = dialogueOpeningResponseSchema.parse({
+      isFallback: false,
+      openings: [
+        {
+          customerId: 'r1-sp-1-scn-datuak-rendang',
+          openingLine: 'Salamaik siang, Nak. Cabai sadang maha kini, baa caronyo manjago raso randang?',
+          contextHint: 'Sapa Datuak dengan Kato Mandaki.',
+          quickReplies: ['Opsi 1', 'Opsi 2', 'Opsi 3', 'Opsi 4'],
+          topicTag: 'datuak-cabai-mahal-rendang',
+        },
+      ],
+    });
+    expect(parsed.openings[0].quickReplies).toEqual(['Opsi 1', 'Opsi 2', 'Opsi 3']);
+  });
+
+  it('rejects empty customers array or fewer than 3 quickReplies', () => {
+    expect(
+      dialogueOpeningRequestSchema.safeParse({ ...openingReqExample, customers: [] }).success,
+    ).toBe(false);
+    expect(
+      dialogueOpeningResponseSchema.safeParse({
+        isFallback: false,
+        openings: [
+          {
+            customerId: 'c1',
+            openingLine: 'Halo',
+            contextHint: 'Hint',
+            quickReplies: ['Satu', 'Dua'],
+            topicTag: 'tag',
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -550,9 +622,11 @@ describe('master constants', () => {
 describe('types.ts stays in sync with Zod schema outputs', () => {
   it('matches at the type level', () => {
     expectTypeOf<z.output<typeof dialogueResponseSchema>>().toEqualTypeOf<DialogueResponse>();
+    expectTypeOf<z.output<typeof dialogueOpeningResponseSchema>>().toEqualTypeOf<DialogueOpeningResponse>();
     expectTypeOf<z.output<typeof eventResponseSchema>>().toEqualTypeOf<EventResponse>();
     expectTypeOf<z.output<typeof evaluateResponseSchema>>().toEqualTypeOf<EvaluateResponse>();
     expectTypeOf<z.output<typeof dialogueRequestSchema>>().toEqualTypeOf<DialogueRequest>();
+    expectTypeOf<z.output<typeof dialogueOpeningRequestSchema>>().toEqualTypeOf<DialogueOpeningRequest>();
     expectTypeOf<z.output<typeof eventRequestSchema>>().toEqualTypeOf<EventRequest>();
     expectTypeOf<z.output<typeof evaluateRequestSchema>>().toEqualTypeOf<EvaluateRequest>();
     expectTypeOf(clampEventEffects).returns.toEqualTypeOf<EventChoiceEffects>();

@@ -5,15 +5,24 @@
  * Semua keluaran deterministik, kontekstual, lolos skema Zod, dan bertanda
  * `isFallback: true` (UI menampilkan badge "Mode Cadangan").
  */
+import scenariosData from '../../../data/scenarios.json';
 import {
   ARCHETYPE_LABELS,
   DISHES,
   INGREDIENTS,
   KATO_LABELS,
 } from '@/lib/constants';
-import { dialogueResponseSchema, eventResponseSchema, evaluateResponseSchema } from '@/lib/schemas';
+import {
+  dialogueOpeningResponseSchema,
+  dialogueResponseSchema,
+  eventResponseSchema,
+  evaluateResponseSchema,
+} from '@/lib/schemas';
 import type {
   CustomerArchetype,
+  DialogueOpeningCustomerInput,
+  DialogueOpeningRequest,
+  DialogueOpeningResponse,
   DialogueRequest,
   DialogueResponse,
   EmployeeSummary,
@@ -22,6 +31,7 @@ import type {
   EventChoice,
   EventRequest,
   EventResponse,
+  GeneratedDialogueOpening,
   KatoStyle,
   LoreId,
 } from '@/lib/types';
@@ -45,26 +55,74 @@ const KATO_LESSON: Record<KatoStyle, string> = {
   malereang: 'Kato Malereang dipakai kepada orang yang disegani atau dalam situasi sensitif: diplomatis dan berkias agar tidak menyinggung.',
 };
 
-const NPC_REPLY: Record<CustomerArchetype, { good: string; meh: string }> = {
+const NPC_REPLY: Record<CustomerArchetype, { good: string; meh: string; upset: string }> = {
   datuak: {
     good: 'Elok bana tutur anak mudo ko. Raso randangnyo pun samo eloknyo jo budi bahasonyo.',
     meh: 'Hmm, niat baiak lah tampak, Nak. Tapi ka urang tuo, caro mangecek tu paralu labiah halus.',
+    upset: 'Astagfirullah, Nak! Baa kok kasa bana caro mangecek ka urang tuo? Hilang bana raso jo pareso di lapau ko — ambo indak jadi balanjo lamo-lamo di siko!',
   },
   mahasiswa: {
     good: 'Mantap, Da! Raso cando di kampuang. Bisuak ambo bawo kawan-kawan ciek kos ka siko.',
     meh: 'Eh, santai se, Da. Kito kan sabaya, indak paralu bana kaku-kaku bitu.',
+    upset: 'Waduh, santai dong Bang, kok ngegas dan ketus banget sih? Padahal aku datang baik-baik mau makan, jadi ilfeel nih!',
   },
   adik_pelajar: {
     good: 'Wah, tarimo kasih, Uda! Ambo jadi tau caritonyo. Tugas sakola ambo pasti rancak.',
     meh: 'Ambo agak takuik batanyo lai, Uda... tapi tarimo kasih lah manjawab.',
+    upset: 'Maaf Kak... aku cuma bertanya baik-baik kok dibentak dan diremehkan begitu. Aku jadi sedih dan takut makan di sini lagi.',
   },
   sumando: {
     good: 'Pandai bana mamiliah kato. Raso hati ko jadi sanang, indak ado nan tasingguang.',
     meh: 'Baiklah... tapi kato-kato nan langsuang bitu agak taraso di hati, yo.',
+    upset: 'Sungguh disayangkan sekali tutur kata seperti itu kepada tamu. Raso jo pareso tampaknya tak lagi dijaga di sini — biarlah kami pamit saja.',
   },
 };
 
+export const UPSET_NPC_REPLY: Record<CustomerArchetype, string> = {
+  datuak: NPC_REPLY.datuak.upset,
+  mahasiswa: NPC_REPLY.mahasiswa.upset,
+  adik_pelajar: NPC_REPLY.adik_pelajar.upset,
+  sumando: NPC_REPLY.sumando.upset,
+};
+
+/**
+ * Deteksi deterministik untuk balasan pemain yang jelas kasar, ketus,
+ * meremehkan, mengusir, atau asal-asalan (dipakai di guard & fallback).
+ */
+const DISRESPECTFUL_PATTERNS: readonly RegExp[] = [
+  /\b(bodoh|bego|goblok|tolol|bangsat|anjing|anjir|bacot|bacod|brengsek|kampungan|norak|sampah|sialan|jijik|tai|kontol|memek|bajingan)\b/i,
+  /\b(kurang ajar|bodo amat|masa bodo|gak peduli|ga peduli|nggak peduli|tidak peduli|tak peduli)\b/i,
+  /\b(pergi sana|pergi aja|keluar sana|minggir|diam lu|diam lo|diem lu|diem lo|bacot lu|lu siapa|siapa lo|siapa lu|terserah lo|terserah lu)\b/i,
+  /\b(jangan cerewet|cerewet|bawel|berisik|ribet|sok tau|sok tahu|tua bangka|jangan banyak tanya|ga usah nanya|gak usah nanya|nggak usah nanya|ngapain nanya|kepo)\b/i,
+  /\b(males|malas layan|malas cerita|bikin repot|ceroboh banget|cepetan makan|cepat makan|makan aja sana|gak penting|ga penting|nggak penting|tidak penting)\b/i,
+];
+
+const DISMISSIVE_ONLY_PATTERN = /^(gatau|ga tau|gak tau|nggak tau|ntah|entah|entahlah|terserah|bodo|males|malas|apalah|apaan|apa sih|hah|heh|meh|zzz|hmm+|\.+)$/i;
+
+export function isDisrespectfulMessage(message: string): boolean {
+  const normalized = message.trim().replace(/\s+/g, ' ');
+  const alnumCount = normalized.replace(/[^a-z0-9]/gi, '').length;
+  if (alnumCount < 3) return true;
+  if (DISMISSIVE_ONLY_PATTERN.test(normalized)) return true;
+  return DISRESPECTFUL_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 export function buildDialogueFallback(req: DialogueRequest): DialogueResponse {
+  const rude = isDisrespectfulMessage(req.playerMessage);
+  if (rude) {
+    return dialogueResponseSchema.parse({
+      isFallback: true,
+      npcReply: UPSET_NPC_REPLY[req.customerArchetype],
+      katoGrade: 'keliru',
+      culturalScore: 15,
+      mood: 'upset',
+      reputationDelta: -7,
+      bonusTipRp: 0,
+      learningNote: `Isi balasan terdengar tidak sopan atau meremehkan pelanggan. ${KATO_LESSON[req.expectedKatoStyle]}`,
+      unlockLoreId: null,
+    });
+  }
+
   const match = req.chosenKatoStyle === req.expectedKatoStyle;
   const unlocked = new Set<LoreId>(req.unlockedLoreIds);
   const katoLore = KATO_LORE[req.expectedKatoStyle];
@@ -89,6 +147,39 @@ export function buildDialogueFallback(req: DialogueRequest): DialogueResponse {
       ? `Tepat! ${KATO_LESSON[req.expectedKatoStyle]}`
       : `${ARCHETYPE_LABELS[req.customerArchetype]} sebaiknya disapa dengan ${KATO_LABELS[req.expectedKatoStyle]}. ${KATO_LESSON[req.expectedKatoStyle]}`,
     unlockLoreId,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Dialogue Opening (Batch Fallback dari data/scenarios.json)
+// ---------------------------------------------------------------------------
+export function buildSingleOpeningFallback(
+  customer: DialogueOpeningCustomerInput,
+): GeneratedDialogueOpening {
+  const matched =
+    scenariosData.find((s) => s.id === customer.fallbackScenarioId) ??
+    scenariosData.find((s) => s.archetype === customer.archetype) ??
+    scenariosData[0];
+
+  return {
+    customerId: customer.customerId,
+    openingLine: matched.openingLine,
+    contextHint: matched.contextHint,
+    quickReplies: [
+      matched.quickReplies[0],
+      matched.quickReplies[1],
+      matched.quickReplies[2],
+    ],
+    topicTag: matched.id,
+  };
+}
+
+export function buildDialogueOpeningFallback(
+  req: DialogueOpeningRequest,
+): DialogueOpeningResponse {
+  return dialogueOpeningResponseSchema.parse({
+    isFallback: true,
+    openings: req.customers.map(buildSingleOpeningFallback),
   });
 }
 

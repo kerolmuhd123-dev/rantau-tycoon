@@ -12,7 +12,12 @@ import {
   INGREDIENTS,
   KATO_LABELS,
 } from '@/lib/constants';
-import type { DialogueRequest, EvaluateRequest, EventRequest } from '@/lib/types';
+import type {
+  DialogueOpeningRequest,
+  DialogueRequest,
+  EvaluateRequest,
+  EventRequest,
+} from '@/lib/types';
 
 export interface PromptPair {
   systemPrompt: string;
@@ -22,6 +27,8 @@ export interface PromptPair {
 const LORE_GROUNDING = lore
   .map((card) => `- ${card.id} | ${card.title} (${card.minangTerm}): ${card.culturalLesson}`)
   .join('\n');
+
+const LORE_BY_ID = new Map(lore.map((card) => [card.id, card]));
 
 const KATO_GUIDE = `Kato Nan Ampek (4 kaidah tutur Minangkabau):
 - Kato Mandaki (mandaki): kepada yang lebih tua/dituakan (Datuak, Niniak Mamak) — hormat, halus, memakai sapaan kehormatan.
@@ -35,8 +42,14 @@ const rp = (n: number) => `Rp ${n.toLocaleString('id-ID')}`;
 
 const block = (data: unknown) => `<data>\n${JSON.stringify(data, null, 2)}\n</data>`;
 
+function describeCrowd(multiplier: number): string {
+  if (multiplier < 0.9) return `Agak sepi / hujan (×${multiplier.toFixed(2)})`;
+  if (multiplier > 1.1) return `Sangat ramai / hari gajian (×${multiplier.toFixed(2)})`;
+  return `Ramai normal (×${multiplier.toFixed(2)})`;
+}
+
 // ---------------------------------------------------------------------------
-// Dialogue
+// Dialogue (Evaluasi Content-First)
 // ---------------------------------------------------------------------------
 export function buildDialoguePrompts(req: DialogueRequest): PromptPair {
   const scenario = scenarios.find((s) => s.id === req.scenarioId);
@@ -49,15 +62,16 @@ ${KATO_GUIDE}
 Kartu Buku Tambo Literasi yang valid (gunakan untuk akurasi budaya & kuliner):
 ${LORE_GROUNDING}
 
-Tugasmu (single-turn):
-1. Balas sebagai pelanggan (npcReply, 1–3 kalimat, sesuai karakter).
-2. Nilai pesan pemain terhadap kaidah yang DIHARAPKAN, bukan hanya label yang dipilih pemain:
-   - "tepat": nada & pilihan kata sesuai kaidah yang diharapkan.
-   - "kurang_tepat": niat baik tetapi nada/sapaan kurang sesuai, atau label yang dipilih berbeda.
-   - "keliru": kasar, merendahkan, atau jelas memakai kaidah yang salah.
-3. culturalScore ${b.culturalScore.min}..${b.culturalScore.max}: ketepatan pengetahuan kuliner/adat Minang dalam jawaban.
-4. reputationDelta ${b.reputationDelta.min}..${b.reputationDelta.max} dan bonusTipRp ${b.bonusTipRp.min}..${b.bonusTipRp.max} (tip hanya untuk jawaban yang sangat baik; "keliru" tanpa tip).
-5. learningNote: 1–2 kalimat pelajaran tentang kaidah yang diharapkan.
+Tugasmu (single-turn) — ATURAN KETAT BERBASIS ISI PESAN:
+1. Isi dan kesopanan teks balasan pemain (playerMessage) adalah penentu UTAMA penilaian — JANGAN terpaku pada tombol label kaidah yang dipilih pemain!
+2. Balas sebagai pelanggan (npcReply, 1–3 kalimat) yang emosinya benar-benar mencerminkan kualitas pesan pemain:
+   - Jika pemain kasar, ketus, tidak sopan, meremehkan, menyindir tajam, mengusir, asal ketik, atau memanggil tokoh dituakan (seperti Datuak/Sumando) dengan sapaan yang tidak pantas ("bro/bos/lu/kamu/oom" yang meremehkan) → pelanggan HARUS tersinggung/marah/kecewa berat dengan tegas sesuai wataknya (jangan bersikap netral atau memaklumi!).
+3. Klasifikasi wajib (katoGrade + mood + reputationDelta + bonusTipRp HARUS selaras):
+   - "keliru" + mood: "upset" + reputationDelta: -5..-10 + bonusTipRp: 0 + unlockLoreId: null → WAJIB dipilih bila teks pemain kasar, ketus, tidak sopan, meremehkan, mengabaikan pertanyaan secara tidak ramah, atau jelas melanggar tata krama terhadap karakter tersebut, MESKIPUN tombol label Kato yang dipilih benar!
+   - "kurang_tepat" + mood: "neutral" + reputationDelta: -2..2 + bonusTipRp: 0 → pilih bila teks pemain tetap sopan & berniat baik, tetapi kurang pas nadanya (terlalu kaku/terlalu santai) atau isi pesan sudah sopan namun tombol label Kato berbeda dari yang diharapkan.
+   - "tepat" + mood: "happy" + reputationDelta: 4..15 + bonusTipRp: 25000..150000 → HANYA bila teks pemain benar-benar santun sesuai karakter, menjawab konteks/pertanyaan dengan baik, DAN selaras dengan kaidah yang diharapkan.
+4. culturalScore ${b.culturalScore.min}..${b.culturalScore.max}: nilai ketepatan adab tutur & pengetahuan kuliner/adat Minang dalam jawaban (0..30 untuk "keliru", 35..69 untuk "kurang_tepat", 70..100 untuk "tepat").
+5. learningNote: 1–2 kalimat tajam & edukatif menjelaskan kenapa isi teks pemain diterima/ditolak serta pelajaran kaidah yang diharapkan.
 6. unlockLoreId: ID kartu dari daftar di atas yang paling relevan (utamakan targetLoreId), atau null bila "keliru".
 
 ${SAFETY}`;
@@ -77,6 +91,70 @@ Jawaban pemain (label kaidah yang dipilih pemain: ${KATO_LABELS[req.chosenKatoSt
 <data>
 ${req.playerMessage}
 </data>`;
+
+  return { systemPrompt, userPrompt };
+}
+
+// ---------------------------------------------------------------------------
+// Dialogue Opening (Batch Prefetch Fase Siang — 4 Karakter + Konteks Lapau)
+// ---------------------------------------------------------------------------
+export function buildDialogueOpeningPrompts(req: DialogueOpeningRequest): PromptPair {
+  const systemPrompt = `Kamu adalah penulis skenario dialog NPC untuk game edukasi budaya Minangkabau "Rantau Tycoon: Kongsi 100 Hari" yang berlatar Rumah Makan Padang di perantauan.
+
+${KATO_GUIDE}
+
+Gaya suara tiap karakter (WAJIB terasa berbeda & hidup):
+- Datuak / Niniak Mamak (datuak): berwibawa, bijak, menyapa dengan sentuhan bahasa Minang halus ("Nak", "ambo", "kito"), peka pada adat, mutu masakan, dan amanah kongsi.
+- Mahasiswa / Kawan Perantau (mahasiswa): santai, ekspresif, akrab sebaya ("kawan", "Da", "Bang"), sering mengobrol soal hidup merantau, hemat, dan rindu kampung.
+- Adik Pelajar (adik_pelajar): ceria, polos, penuh rasa ingin tahu ("Kak", "Uda"), antusias belajar asal-usul masakan & adat Minang.
+- Urang Sumando / Tamu Besan (sumando): halus, sopan, diplomatis, sering menyampaikan pujian, rencana jamuan, atau masukan secara berkias.
+
+Kartu Buku Tambo Literasi yang valid (referensi akurasi budaya & kuliner):
+${LORE_GROUNDING}
+
+Tugasmu (batch untuk semua pelanggan pada daftar):
+1. Buat SATU objek opening untuk SETIAP pelanggan dengan customerId persis sama dengan input.
+2. Setiap openingLine (1–3 kalimat natural):
+   - WAJIB menyisipkan secara alami minimal 1 kondisi lapau terkini (keramaian hari ini, bahan yang sedang mahal, sisa lauk bila ada, reputasi, atau moral/suasana tim) DAN mengaitkannya dengan lauk yang dipesan atau budaya Minangkabau (targetLoreId).
+   - WAJIB menggunakan topik/sudut pandang SEGAR yang BERBEDA dari pastOpeningTopics agar pemain tidak pernah merasa dialog berulang!
+3. contextHint: 1 kalimat singkat petunjuk situasi & siapa lawan bicara (tanpa membocorkan jawaban mentah).
+4. quickReplies: TEPAT 3 contoh balasan yang 100% NYAMBUNG dengan openingLine barumu:
+   - Indeks 0: balasan sangat santun, tepat sesuai kaidah Kato yang diharapkan, dan menjawab pertanyaan/situasi dengan bernas.
+   - Indeks 1: balasan sopan tetapi singkat/datar/kurang dalam.
+   - Indeks 2: balasan ketus, tidak sopan, atau meremehkan (sebagai contoh keliru yang edukatif).
+5. topicTag: label topik singkat 3–6 kata unik (huruf kecil dipisah tanda hubung, mis. "datuak-cabai-mahal-mutu-randang").
+
+${SAFETY}`;
+
+  const userPrompt = `Kondisi lapau terkini:
+${block({
+    babak: req.round,
+    hari: req.day,
+    kas: rp(req.cash),
+    reputasi: req.reputation,
+    moralTim: req.teamMorale,
+    keramaian: describeCrowd(req.crowdMultiplier),
+    bahanTermahal: INGREDIENTS[req.highestPriceIngredient].name,
+    laukPalingBanyakSisa: req.highestWasteDish ? DISHES[req.highestWasteDish].name : null,
+    kartuSudahTerbuka: req.unlockedLoreIds,
+    pastOpeningTopics: req.pastOpeningTopics,
+  })}
+
+Daftar pelanggan spesial yang harus dibuatkan dialog pembuka:
+${block(
+    req.customers.map((c) => {
+      const loreCard = LORE_BY_ID.get(c.targetLoreId);
+      return {
+        customerId: c.customerId,
+        archetype: c.archetype,
+        karakter: ARCHETYPE_LABELS[c.archetype],
+        kaidahDiharapkan: KATO_LABELS[c.expectedKatoStyle],
+        laukDipesan: DISHES[c.dishId].name,
+        targetLoreId: c.targetLoreId,
+        topikBudaya: loreCard ? `${loreCard.title} (${loreCard.minangTerm}): ${loreCard.culturalLesson}` : c.targetLoreId,
+      };
+    }),
+  )}`;
 
   return { systemPrompt, userPrompt };
 }
