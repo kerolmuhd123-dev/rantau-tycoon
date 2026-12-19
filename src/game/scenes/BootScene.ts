@@ -1,7 +1,8 @@
 /**
  * BootScene — memuat seluruh aset `public/assets/**` dengan progress bar,
- * lalu men-generate tekstur cadangan (graphics.generateTexture) untuk aset yang gagal dimuat
- * sehingga kanvas tidak pernah blank saat demo.
+ * memuat PNG override perabot opsional (bila ada di `public/assets/upgrades/`),
+ * lalu men-generate tekstur cadangan & tekstur pixel-art perabot (`generateUpgradeTextures`)
+ * sehingga kanvas tidak pernah blank dan tanpa error console.
  */
 import Phaser from 'phaser';
 import {
@@ -12,27 +13,43 @@ import {
   SCENE_KEYS,
   type ImageAssetDef,
 } from '@/game/assets';
+import { ALL_UPGRADE_SPECS } from '@/game/upgrade-visuals';
+import { generateUpgradeTextures } from '@/game/upgrade-textures';
 
 const MAROON = 0x8b1e1e;
 const GOLD = 0xc89b3c;
 const INK = 0x1c1917;
+const OVERRIDE_MANIFEST_KEY = '__upgrade-override-manifest';
+const OVERRIDE_REGISTRY_KEY = 'upgradeOverrideKeys';
 
 export class BootScene extends Phaser.Scene {
   private readonly failedKeys = new Set<string>();
+  private readonly optionalKeys = new Set<string>();
 
   constructor() {
     super(SCENE_KEYS.boot);
   }
 
+  init(): void {
+    this.failedKeys.clear();
+    this.optionalKeys.clear();
+  }
+
   preload(): void {
     this.createLoadingBar();
 
-    this.load.setPath(ASSET_BASE_PATH);
     this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
       this.failedKeys.add(file.key);
-      console.warn(`[BootScene] Gagal memuat aset "${file.key}" — memakai cadangan.`);
+      if (!this.optionalKeys.has(file.key)) {
+        console.warn(`[BootScene] Gagal memuat aset "${file.key}" — memakai cadangan.`);
+      }
     });
 
+    // Cek daftar PNG override yang benar-benar ada (200 OK; mencegah 404 di console).
+    this.optionalKeys.add(OVERRIDE_MANIFEST_KEY);
+    this.load.json(OVERRIDE_MANIFEST_KEY, '/api/upgrades/overrides');
+
+    this.load.setPath(ASSET_BASE_PATH);
     for (const asset of IMAGE_ASSETS) {
       this.load.image(asset.key, asset.path);
     }
@@ -49,7 +66,41 @@ export class BootScene extends Phaser.Scene {
       }
     }
     this.generateFxTextures();
-    this.scene.start(SCENE_KEYS.lapau);
+
+    const manifest = this.cache.json.get(OVERRIDE_MANIFEST_KEY) as { files?: unknown } | undefined;
+    const availableFiles = new Set<string>(
+      Array.isArray(manifest?.files)
+        ? manifest.files.filter((f): f is string => typeof f === 'string')
+        : [],
+    );
+    const overridesToLoad = ALL_UPGRADE_SPECS.filter((spec) => availableFiles.has(spec.overrideFile));
+
+    const finishBoot = () => {
+      const overridden = new Set<string>();
+      for (const spec of overridesToLoad) {
+        if (this.failedKeys.has(spec.textureKey)) {
+          if (this.textures.exists(spec.textureKey)) this.textures.remove(spec.textureKey);
+        } else if (this.textures.exists(spec.textureKey)) {
+          overridden.add(spec.textureKey);
+        }
+      }
+      this.registry.set(OVERRIDE_REGISTRY_KEY, overridden);
+      generateUpgradeTextures(this);
+      this.scene.start(SCENE_KEYS.lapau);
+    };
+
+    if (overridesToLoad.length === 0) {
+      finishBoot();
+      return;
+    }
+
+    this.load.setPath(ASSET_BASE_PATH);
+    for (const spec of overridesToLoad) {
+      this.optionalKeys.add(spec.textureKey);
+      this.load.image(spec.textureKey, `upgrades/${spec.overrideFile}`);
+    }
+    this.load.once(Phaser.Loader.Events.COMPLETE, finishBoot);
+    this.load.start();
   }
 
   // -------------------------------------------------------------------------

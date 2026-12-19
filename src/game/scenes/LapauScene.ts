@@ -7,6 +7,7 @@
  * - `service:start`  -> antrean pelanggan masuk ke 3 kursi, Palung mengantar piring, ikon `!` pelanggan spesial.
  * - `npc:react`      -> emotikon reaksi, teks melayang `+Rp / +Rep`, SFX, lalu pelanggan pulang.
  * - `audio:mute`     -> mute/unmute BGM & SFX.
+ * - `audio:volume` / `anim:speed` -> volume musik/SFX & kecepatan animasi dari Pengaturan lobby.
  * Signal: `scene:ready`, `customer:select` (klik `!`), `service:complete` (antrean habis).
  *
  * Catatan Anti-Goal #1: scene ini HANYA visual. Angka Rupiah/reputasi yang tampil berasal dari payload
@@ -30,7 +31,16 @@ import {
   type GameCommandMap,
   type ServiceCustomer,
 } from '@/game/event-bus';
-import type { DishId, GamePhase, MoodType } from '@/lib/types';
+import type { DishId, GamePhase, MoodType, UpgradeId } from '@/lib/types';
+import { UPGRADE_CATALOG, UPGRADE_IDS } from '@/lib/upgrades';
+import { getHotspotHighlights, hotspotAt, type Rect } from '@/game/renovation-logic';
+import {
+  getUpgradeLevelSpec,
+  getVisualLayers,
+  type UpgradePlacement,
+  type UpgradeVisualLayer,
+} from '@/game/upgrade-visuals';
+import { generateUpgradeTextures } from '@/game/upgrade-textures';
 
 // ---------------------------------------------------------------------------
 // Tata letak (koordinat mengikuti public/assets/bg/lapau-interior.png 960x540)
@@ -43,6 +53,9 @@ interface Point {
 const WIDTH = 960;
 const HEIGHT = 540;
 
+/** Volume dasar BGM sebelum dikali volume musik Pengaturan. */
+const BGM_BASE_VOLUME = 0.35;
+
 const DEPTH = {
   background: 0,
   etalase: 10,
@@ -52,6 +65,10 @@ const DEPTH = {
   glow: 1001,
   ui: 2000,
 } as const;
+
+/** [Eksperimen Renovasi] Warna sorotan perabot (kuning terang agar kontras dengan kayu). */
+const RENO_GLOW_LINE = 0xffd54f;
+const RENO_GLOW_FILL = 0xffe08a;
 
 const DOOR: Point = { x: 488, y: HEIGHT + 56 };
 const AISLE_Y = 494;
@@ -185,6 +202,28 @@ export class LapauScene extends Phaser.Scene {
   private lightingTween?: Phaser.Tweens.Tween;
   private phaseBanner!: Phaser.GameObjects.Text;
   private bgm?: Phaser.Sound.BaseSound;
+  /** Pengali volume dari Pengaturan lobby (0..1). */
+  private musicGain = 1;
+  private sfxGain = 1;
+  /** [Eksperimen Bagian B] Lapisan visual pixel-art perabot (tampil di semua fase). */
+  private upgradeLayerObjects = new Map<UpgradeId, Phaser.GameObjects.GameObject[]>();
+  private upgradeAnimTweens = new Map<UpgradeId, Phaser.Tweens.Tween[]>();
+  private upgradeOwnedVisual: Partial<Record<UpgradeId, number>> | null = null;
+  /** [Eksperimen Renovasi] Bingkai warna & lencana Lv (tampil HANYA saat Mode Tata & Dekor). */
+  private upgradeMarkers: Phaser.GameObjects.GameObject[] = [];
+  private markersOwned: Partial<Record<UpgradeId, number>> | null = null;
+  private markersDisplayed: Partial<Record<UpgradeId, number>> | null = null;
+
+  // [Eksperimen Tata & Dekor] Klik/ketuk langsung perabot (tanpa karakter bergerak).
+  private renovating = false;
+  private renoOwned: Partial<Record<UpgradeId, number>> = {};
+  private renoDisplayed: Partial<Record<UpgradeId, number>> = {};
+  private renoHover: UpgradeId | null = null;
+  private renoSelected: UpgradeId | null = null;
+  private renoObjects: Phaser.GameObjects.GameObject[] = [];
+  private renoGlow?: Phaser.GameObjects.Graphics;
+  private renoLabel?: Phaser.GameObjects.Text;
+  private renoCleanup: Array<() => void> = [];
 
   constructor() {
     super(SCENE_KEYS.lapau);
@@ -203,9 +242,25 @@ export class LapauScene extends Phaser.Scene {
     this.plateStacks = new Map();
     this.lightingTween = undefined;
     this.bgm = undefined;
+    this.upgradeLayerObjects = new Map();
+    this.upgradeAnimTweens = new Map();
+    this.upgradeOwnedVisual = null;
+    this.upgradeMarkers = [];
+    this.markersOwned = null;
+    this.markersDisplayed = null;
+    this.renovating = false;
+    this.renoOwned = {};
+    this.renoDisplayed = {};
+    this.renoHover = null;
+    this.renoSelected = null;
+    this.renoObjects = [];
+    this.renoGlow = undefined;
+    this.renoLabel = undefined;
+    this.renoCleanup = [];
   }
 
   create(): void {
+    generateUpgradeTextures(this);
     this.add.image(0, 0, BACKGROUND_TEXTURE).setOrigin(0, 0).setDepth(DEPTH.background);
 
     this.createEtalase();
@@ -225,6 +280,14 @@ export class LapauScene extends Phaser.Scene {
       .setResolution(2)
       .setDepth(DEPTH.ui)
       .setAlpha(0);
+
+    // Terapkan Pengaturan lobby terakhir sebelum BGM mulai.
+    const lastVolume = gameEventBus.getLastPayload('audio:volume');
+    if (lastVolume) this.applyVolume(lastVolume);
+    const lastUpgrades = gameEventBus.getLastPayload('upgrades:update');
+    this.applyUpgrades(lastUpgrades ?? { owned: {} });
+    const lastSpeed = gameEventBus.getLastPayload('anim:speed');
+    if (lastSpeed) this.applyTimeScale(lastSpeed.timeScale);
 
     this.startBgm();
     this.attachBus();
@@ -257,6 +320,17 @@ export class LapauScene extends Phaser.Scene {
       gameEventBus.on('audio:mute', ({ muted }) => {
         this.sound.mute = muted;
       }),
+      gameEventBus.on('audio:volume', (payload) => this.applyVolume(payload)),
+      gameEventBus.on('anim:speed', ({ timeScale }) => this.applyTimeScale(timeScale)),
+      gameEventBus.on('upgrades:update', (payload) => this.applyUpgrades(payload)),
+      gameEventBus.on('renovation:start', (payload) => this.startRenovation(payload)),
+      gameEventBus.on('renovation:end', () => this.endRenovation()),
+      gameEventBus.on('renovation:sheet', ({ open }) => {
+        if (!open) {
+          this.renoSelected = null;
+          if (this.renovating) this.drawFocus();
+        }
+      }),
     );
   }
 
@@ -272,6 +346,13 @@ export class LapauScene extends Phaser.Scene {
    */
   private handleShutdown(): void {
     this.detachBus();
+    this.detachRenovationInput();
+    this.clearUpgradeAnimations();
+    this.upgradeLayerObjects.clear();
+    this.upgradeOwnedVisual = null;
+    this.renovating = false;
+    this.renoHover = null;
+    this.renoSelected = null;
     this.serviceToken += 1;
     this.serviceActive = false;
     this.queue = [];
@@ -294,7 +375,7 @@ export class LapauScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   private startBgm(): void {
     if (!this.cache.audio.exists(AUDIO_KEYS.bgm)) return;
-    this.bgm = this.sound.add(AUDIO_KEYS.bgm, { loop: true, volume: 0.35 });
+    this.bgm = this.sound.add(AUDIO_KEYS.bgm, { loop: true, volume: BGM_BASE_VOLUME * this.musicGain });
     if (this.sound.locked) {
       // Browser memblokir autoplay sampai ada interaksi pengguna.
       this.sound.once(Phaser.Sound.Events.UNLOCKED, this.playBgm, this);
@@ -308,7 +389,590 @@ export class LapauScene extends Phaser.Scene {
   }
 
   private playSfx(key: string, volume = 0.6): void {
-    if (this.cache.audio.exists(key)) this.sound.play(key, { volume });
+    const finalVolume = volume * this.sfxGain;
+    if (finalVolume <= 0) return;
+    if (this.cache.audio.exists(key)) this.sound.play(key, { volume: finalVolume });
+  }
+
+  /** Volume 0..100 dari Pengaturan → pengali BGM (langsung) & SFX (untuk suara berikutnya). */
+  private applyVolume({ music, sfx }: GameCommandMap['audio:volume']): void {
+    this.musicGain = Phaser.Math.Clamp(music, 0, 100) / 100;
+    this.sfxGain = Phaser.Math.Clamp(sfx, 0, 100) / 100;
+    const bgm = this.bgm as (Phaser.Sound.BaseSound & { setVolume?: (value: number) => unknown }) | undefined;
+    bgm?.setVolume?.(BGM_BASE_VOLUME * this.musicGain);
+  }
+
+  // -------------------------------------------------------------------------
+  // [Eksperimen Bagian B] Overlay visual perabot per level (tampil di SEMUA fase)
+  // -------------------------------------------------------------------------
+  private applyUpgrades(payload: GameCommandMap['upgrades:update']): void {
+    const displayed = payload.displayed ?? payload.owned;
+    this.renderUpgradeVisuals(displayed, Boolean(payload.silent));
+    this.renderUpgradeMarkers(payload.owned, displayed);
+  }
+
+  private resolveUpgradeDepth(placement: UpgradePlacement): number {
+    switch (placement.depthMode) {
+      case 'background':
+        return DEPTH.background + (placement.depthOffset ?? 1);
+      case 'ysort':
+        return DEPTH.actors + placement.y + (placement.depthOffset ?? 0);
+      case 'ceiling':
+        return DEPTH.lighting - 5 + (placement.depthOffset ?? 0);
+    }
+  }
+
+  private clearUpgradeAnimations(id?: UpgradeId): void {
+    if (id) {
+      const list = this.upgradeAnimTweens.get(id);
+      if (list) {
+        for (const tw of list) tw.stop();
+        this.upgradeAnimTweens.delete(id);
+      }
+      return;
+    }
+    for (const list of this.upgradeAnimTweens.values()) {
+      for (const tw of list) tw.stop();
+    }
+    this.upgradeAnimTweens.clear();
+  }
+
+  private getOverriddenTextureKeys(): ReadonlySet<string> {
+    const val = this.registry?.get('upgradeOverrideKeys');
+    return val instanceof Set ? (val as ReadonlySet<string>) : new Set<string>();
+  }
+
+  private renderUpgradeVisuals(
+    displayed: Partial<Record<UpgradeId, number>>,
+    silent: boolean = false,
+  ): void {
+    const previous = this.upgradeOwnedVisual;
+    const isInitial = previous === null;
+    const overriddenKeys = this.getOverriddenTextureKeys();
+
+    for (const id of UPGRADE_IDS) {
+      const nextLevel = displayed[id] ?? 0;
+      const prevLevel = previous?.[id] ?? 0;
+      if (!isInitial && nextLevel === prevLevel) continue;
+
+      const changed = !isInitial && nextLevel !== prevLevel;
+      const celebratePurchase = !isInitial && !silent && nextLevel > prevLevel;
+      this.clearUpgradeAnimations(id);
+
+      // Bersihkan wujud lama (memudar halus saat ganti tampilan / naik level)
+      const oldObjs = this.upgradeLayerObjects.get(id) ?? [];
+      this.upgradeLayerObjects.delete(id);
+      for (const obj of oldObjs) {
+        this.tweens.killTweensOf(obj);
+        if (changed && 'alpha' in obj) {
+          this.tweens.add({
+            targets: obj,
+            alpha: 0,
+            duration: 240,
+            ease: 'Quad.easeOut',
+            onComplete: () => {
+              if (obj.active) obj.destroy();
+            },
+          });
+        } else {
+          obj.destroy();
+        }
+      }
+
+      if (nextLevel <= 0) continue;
+
+      const spec = getUpgradeLevelSpec(id, nextLevel);
+      if (!spec) continue;
+      const isOverridden = overriddenKeys.has(spec.textureKey);
+      const layers = getVisualLayers({ [id]: nextLevel });
+      const created: Phaser.GameObjects.GameObject[] = [];
+      const animTweens: Phaser.Tweens.Tween[] = [];
+
+      for (const layer of layers) {
+        if (layer.skipWhenOverridden && isOverridden) continue;
+        if (!this.textures.exists(layer.textureKey)) continue;
+
+        const img = this.add
+          .image(layer.placement.x, layer.placement.y, layer.textureKey)
+          .setOrigin(layer.placement.originX, layer.placement.originY)
+          .setDepth(this.resolveUpgradeDepth(layer.placement));
+        created.push(img);
+
+        if (changed) {
+          if (id === 'lantai') {
+            img.setAlpha(0);
+            this.tweens.add({ targets: img, alpha: 1, duration: 480, ease: 'Sine.easeOut' });
+          } else {
+            img.setAlpha(0).setScale(0.72);
+            this.tweens.add({
+              targets: img,
+              alpha: 1,
+              scale: 1,
+              duration: 540,
+              ease: 'Back.easeOut',
+            });
+          }
+        }
+
+        this.attachLayerAnimation(layer, img, created, animTweens);
+      }
+
+      // Lampu Lv3: sedikit menghangatkan tint pencahayaan seluruh ruangan Lapau
+      if (spec.roomTint) {
+        const tintRect = this.add
+          .rectangle(0, 0, WIDTH, HEIGHT, spec.roomTint.color, changed ? 0 : spec.roomTint.alpha)
+          .setOrigin(0, 0)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(DEPTH.lighting - 2);
+        created.push(tintRect);
+        if (changed) {
+          this.tweens.add({
+            targets: tintRect,
+            fillAlpha: spec.roomTint.alpha,
+            duration: 550,
+            ease: 'Sine.easeOut',
+          });
+        }
+      }
+
+      this.upgradeLayerObjects.set(id, created);
+      if (animTweens.length > 0) this.upgradeAnimTweens.set(id, animTweens);
+
+      // Efek kilau + koin saat beli upgrade baru (tidak saat reload atau sekadar ganti gaya)
+      if (celebratePurchase) {
+        const highlights = getHotspotHighlights(id, nextLevel);
+        highlights.forEach((rect, idx) => this.sparkleAt(rect, idx === 0));
+      }
+    }
+
+    this.upgradeOwnedVisual = { ...displayed };
+  }
+
+  private attachLayerAnimation(
+    layer: UpgradeVisualLayer,
+    sprite: Phaser.GameObjects.Image,
+    created: Phaser.GameObjects.GameObject[],
+    animTweens: Phaser.Tweens.Tween[],
+  ): void {
+    switch (layer.animation) {
+      case 'spin': {
+        const duration = layer.level === 1 ? 1050 : layer.level === 2 ? 1500 : 1250;
+        animTweens.push(
+          this.tweens.add({
+            targets: sprite,
+            angle: 360,
+            duration,
+            repeat: -1,
+            ease: 'Linear',
+          }),
+        );
+        break;
+      }
+      case 'sway': {
+        const dir = layer.animationVariant === 'right' ? -1 : 1;
+        animTweens.push(
+          this.tweens.add({
+            targets: sprite,
+            angle: { from: -2.2 * dir, to: 3.4 * dir },
+            scaleX: { from: 0.96, to: 1.04 },
+            duration: 2200,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut',
+          }),
+        );
+        break;
+      }
+      case 'shine': {
+        // Kilau putih bergerak pelan melintasi kaca etalase (di atas piring, di bawah angka porsi).
+        const shine = this.add.graphics().setDepth(DEPTH.etalase + 8).setPosition(486, 126).setAlpha(0);
+        shine.fillStyle(0xffffff, 0.34);
+        shine.fillPoints(
+          [
+            { x: 16, y: 0 },
+            { x: 34, y: 0 },
+            { x: 18, y: 84 },
+            { x: 0, y: 84 },
+          ],
+          true,
+        );
+        created.push(shine);
+        animTweens.push(
+          this.tweens.add({
+            targets: shine,
+            x: { from: 486, to: 646 },
+            duration: 2600,
+            repeat: -1,
+            repeatDelay: 1200,
+            ease: 'Sine.easeInOut',
+            onUpdate: (tween) => {
+              const p = tween.progress;
+              const fade = Math.sin(p * Math.PI);
+              shine.setAlpha(fade * 0.85);
+            },
+          }),
+        );
+        break;
+      }
+      case 'steam': {
+        // Uap tipis naik dari panci/kuali (Lv2: 2 titik, Lv3: 3 titik + api kecil berkedip).
+        const steamPoints: readonly Point[] =
+          layer.animationVariant === 'high'
+            ? [
+                { x: 104, y: 222 },
+                { x: 158, y: 215 },
+                { x: 212, y: 216 },
+              ]
+            : [
+                { x: 112, y: 222 },
+                { x: 166, y: 216 },
+              ];
+        steamPoints.forEach((pt, idx) => {
+          for (let wave = 0; wave < 2; wave += 1) {
+            const puff = this.add
+              .circle(pt.x, pt.y, 7, 0xffffff, 0.65)
+              .setStrokeStyle(1, 0xcbd5e1, 0.45)
+              .setDepth(DEPTH.actors + 261);
+            created.push(puff);
+            animTweens.push(
+              this.tweens.add({
+                targets: puff,
+                y: { from: pt.y, to: pt.y - 30 },
+                x: { from: pt.x - 3, to: pt.x + 6 },
+                scale: { from: 0.7, to: 1.7 },
+                alpha: { from: 0.68, to: 0 },
+                duration: 1400 + idx * 160,
+                delay: idx * 240 + wave * 700,
+                repeat: -1,
+                ease: 'Sine.easeOut',
+              }),
+            );
+          }
+        });
+
+        if (layer.animationVariant === 'high') {
+          const flameXs = [104, 158, 212];
+          flameXs.forEach((fx, idx) => {
+            const flame = this.add
+              .ellipse(fx, 236, 18, 7, 0xf97316, 0.92)
+              .setDepth(DEPTH.actors + 261);
+            const core = this.add
+              .ellipse(fx, 236, 10, 4, 0xfef08a, 0.95)
+              .setDepth(DEPTH.actors + 262);
+            created.push(flame, core);
+            animTweens.push(
+              this.tweens.add({
+                targets: [flame, core],
+                scaleX: { from: 0.82, to: 1.25 },
+                scaleY: { from: 0.75, to: 1.35 },
+                alpha: { from: 0.7, to: 1 },
+                duration: 240 + idx * 45,
+                yoyo: true,
+                repeat: -1,
+                ease: 'Sine.easeInOut',
+              }),
+            );
+          });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /**
+   * [Eksperimen Tata & Dekor] Bingkai warna & lencana "LvN" HANYA tampil saat Mode Tata & Dekor.
+   * Di luar Mode Tata & Dekor (Pagi/Siang/Sore), hanya wujud perabot asli/overlay yang tampil.
+   */
+  private renderUpgradeMarkers(
+    owned: Partial<Record<UpgradeId, number>>,
+    displayed: Partial<Record<UpgradeId, number>> = owned,
+  ): void {
+    this.markersOwned = { ...owned };
+    this.markersDisplayed = { ...displayed };
+    if (this.renovating) {
+      this.renoOwned = { ...owned };
+      this.renoDisplayed = { ...displayed };
+    }
+    for (const marker of this.upgradeMarkers) marker.destroy();
+    this.upgradeMarkers = [];
+
+    if (!this.renovating) return;
+
+    for (const id of UPGRADE_IDS) {
+      const ownedLevel = owned[id] ?? 0;
+      const dispLevel = displayed[id] ?? 0;
+      const rects = getHotspotHighlights(id, dispLevel);
+      if (rects.length === 0) continue;
+
+      if (dispLevel <= 0) {
+        // Petunjuk titik klik halus untuk slot kosong (atau perabot yang sedang disetel ke tampilan Asli).
+        if (ownedLevel > 0 || id === 'lampu' || id === 'kipas' || id === 'lantai') {
+          const r = rects[0];
+          const guide = this.add.graphics().setDepth(DEPTH.lighting - 1);
+          guide.fillStyle(0xffe08a, 0.14).fillRoundedRect(r.x, r.y, r.w, r.h, 8);
+          guide.lineStyle(2, RENO_GLOW_LINE, 0.8).strokeRoundedRect(r.x, r.y, r.w, r.h, 8);
+          this.upgradeMarkers.push(guide);
+          const tagLabel = ownedLevel > 0 ? `Asli (Lv${ownedLevel})` : `+ ${UPGRADE_CATALOG[id].name.split(' ')[0]}`;
+          const tag = this.add
+            .text(r.x + r.w / 2, r.y + r.h / 2, tagLabel, {
+              fontFamily: FONT_FAMILY,
+              fontSize: '11px',
+              fontStyle: 'bold',
+              color: '#FAF8F5',
+              backgroundColor: 'rgba(28,25,23,0.72)',
+              padding: { x: 5, y: 2 },
+            })
+            .setOrigin(0.5)
+            .setResolution(2)
+            .setDepth(DEPTH.glow + 1);
+          this.upgradeMarkers.push(tag);
+        }
+        continue;
+      }
+
+      const color = Phaser.Display.Color.HexStringToColor(UPGRADE_CATALOG[id].placeholderColor).color;
+      const frame = this.add.graphics().setDepth(DEPTH.lighting - 1);
+      frame.lineStyle(3, color, 0.95);
+      for (const r of rects) frame.strokeRoundedRect(r.x, r.y, r.w, r.h, 8);
+      this.upgradeMarkers.push(frame);
+
+      for (const r of rects) {
+        const badgeBg = this.add.rectangle(0, 0, 34, 18, color, 1).setStrokeStyle(2, 0xfaf8f5, 1);
+        const badgeText = this.add
+          .text(0, 0, `Lv${dispLevel}`, { fontFamily: FONT_FAMILY, fontSize: '11px', fontStyle: 'bold', color: '#FAF8F5' })
+          .setOrigin(0.5)
+          .setResolution(2);
+        const badgeY = r.y < 60 ? r.y + r.h - 14 : r.y + 16;
+        const badge = this.add
+          .container(r.x + r.w - 14, badgeY, [badgeBg, badgeText])
+          .setDepth(DEPTH.glow + 1);
+        this.upgradeMarkers.push(badge);
+      }
+    }
+    this.drawFocus();
+  }
+
+  private sparkleAt(r: Rect, withCoin: boolean = true): void {
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const star = this.add.circle(cx, cy, 3, 0xffe08a, 1).setDepth(DEPTH.ui).setBlendMode(Phaser.BlendModes.ADD);
+      this.tweens.add({
+        targets: star,
+        x: cx + Math.cos(a) * 56,
+        y: cy + Math.sin(a) * 40,
+        alpha: 0,
+        scale: 0.4,
+        duration: 600,
+        ease: 'Cubic.easeOut',
+        onComplete: () => star.destroy(),
+      });
+    }
+    if (withCoin) this.floatCoin(cx, cy - 10);
+  }
+
+  // -------------------------------------------------------------------------
+  // [Eksperimen] Mode Renovasi: hover & klik/ketuk langsung perabot
+  // -------------------------------------------------------------------------
+  private startRenovation(payload: GameCommandMap['renovation:start']): void {
+    const displayed = payload.displayed ?? payload.owned;
+    this.renoOwned = { ...payload.owned };
+    this.renoDisplayed = { ...displayed };
+    if (this.renovating) {
+      this.setRenoBanner(payload);
+      this.drawFocus();
+      return;
+    }
+    this.renovating = true;
+    this.renoHover = null;
+    this.renoSelected = null;
+    this.clearService();
+    this.tweens.killTweensOf(this.phaseBanner);
+    this.phaseBanner.setAlpha(0);
+
+    this.renoGlow = this.add.graphics().setDepth(DEPTH.glow + 2);
+    // Tween berdenyut ikut hilang saat graphics dihancurkan (Phaser membersihkan target yang mati).
+    this.tweens.add({ targets: this.renoGlow, alpha: { from: 1, to: 0.45 }, duration: 650, yoyo: true, repeat: -1 });
+    this.renoObjects.push(this.renoGlow);
+    this.renoLabel = this.add
+      .text(0, 0, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: '#FAF8F5',
+        backgroundColor: '#8B1E1E',
+        padding: { x: 8, y: 4 },
+      })
+      .setOrigin(0.5, 1)
+      .setResolution(2)
+      .setDepth(DEPTH.ui + 1)
+      .setVisible(false);
+    this.renoObjects.push(this.renoLabel);
+    this.setRenoBanner(payload);
+    this.applyUpgrades({ owned: payload.owned, displayed, silent: true });
+    this.attachRenovationInput();
+  }
+
+  private setRenoBanner({ round, nextRound, title }: GameCommandMap['renovation:start']): void {
+    for (const obj of this.renoObjects) {
+      if (obj.name === 'reno-banner' || obj.name === 'reno-hint') obj.destroy();
+    }
+    this.renoObjects = this.renoObjects.filter((o) => o.active);
+    const heading = title ?? `RENOVASI · Jeda Babak ${round} → ${nextRound}`;
+    const banner = this.add
+      .text(WIDTH / 2, 28, heading, {
+        fontFamily: FONT_FAMILY,
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#FAF8F5',
+        stroke: '#8B1E1E',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5)
+      .setResolution(2)
+      .setDepth(DEPTH.ui)
+      .setName('reno-banner');
+    const hint = this.add
+      .text(WIDTH / 2, 54, 'Klik/ketuk perabot untuk upgrade atau ganti tampilan', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '12px',
+        color: '#FAF8F5',
+        backgroundColor: 'rgba(28,25,23,0.6)',
+        padding: { x: 8, y: 3 },
+      })
+      .setOrigin(0.5)
+      .setResolution(2)
+      .setDepth(DEPTH.ui)
+      .setName('reno-hint');
+    this.renoObjects.push(banner, hint);
+  }
+
+  private endRenovation(): void {
+    if (!this.renovating) return;
+    this.renovating = false;
+    this.renoHover = null;
+    this.renoSelected = null;
+    this.detachRenovationInput();
+    if (this.renoGlow) this.tweens.killTweensOf(this.renoGlow);
+    for (const obj of this.renoObjects) obj.destroy();
+    this.renoObjects = [];
+    this.renoGlow = undefined;
+    this.renoLabel = undefined;
+    this.renderUpgradeMarkers(this.markersOwned ?? {}, this.markersDisplayed ?? this.markersOwned ?? {});
+  }
+
+  private attachRenovationInput(): void {
+    this.detachRenovationInput();
+    this.input.on(Phaser.Input.Events.POINTER_MOVE, this.onRenoPointerMove, this);
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, this.onRenoPointerDown, this);
+    this.input.on(Phaser.Input.Events.GAME_OUT, this.onRenoPointerOut, this);
+    this.renoCleanup.push(() => {
+      this.input?.off(Phaser.Input.Events.POINTER_MOVE, this.onRenoPointerMove, this);
+      this.input?.off(Phaser.Input.Events.POINTER_DOWN, this.onRenoPointerDown, this);
+      this.input?.off(Phaser.Input.Events.GAME_OUT, this.onRenoPointerOut, this);
+      this.input?.setDefaultCursor('default');
+    });
+  }
+
+  private detachRenovationInput(): void {
+    while (this.renoCleanup.length > 0) this.renoCleanup.pop()?.();
+  }
+
+  private onRenoPointerMove(pointer: Phaser.Input.Pointer): void {
+    if (!this.renovating) return;
+    if (pointer.wasTouch) return;
+    const hit = hotspotAt({ x: pointer.worldX, y: pointer.worldY }, this.renoDisplayed);
+    this.setRenoHover(hit);
+  }
+
+  private onRenoPointerOut(): void {
+    if (!this.renovating) return;
+    this.setRenoHover(null);
+  }
+
+  private onRenoPointerDown(pointer: Phaser.Input.Pointer): void {
+    if (!this.renovating) return;
+    const hit = hotspotAt({ x: pointer.worldX, y: pointer.worldY }, this.renoDisplayed);
+    if (!hit) return;
+    this.renoSelected = hit;
+    this.drawFocus();
+    gameEventBus.emit('renovation:interact', { upgradeId: hit });
+  }
+
+  private setRenoHover(upgradeId: UpgradeId | null): void {
+    if (upgradeId === this.renoHover) return;
+    this.renoHover = upgradeId;
+    this.input?.setDefaultCursor(upgradeId ? 'pointer' : 'default');
+    this.drawFocus();
+    gameEventBus.emit('renovation:focus', { upgradeId });
+  }
+
+  private drawFocus(): void {
+    const glow = this.renoGlow;
+    const label = this.renoLabel;
+    if (!glow || !label) return;
+    glow.clear();
+
+    const targets: UpgradeId[] = [];
+    if (this.renoSelected) targets.push(this.renoSelected);
+    if (this.renoHover && this.renoHover !== this.renoSelected) targets.push(this.renoHover);
+
+    if (targets.length === 0) {
+      label.setVisible(false);
+      return;
+    }
+
+    // Kuning terang + garis putih: emas tua saja tersamar dengan bingkai kayu di gambar Lapau.
+    for (const id of targets) {
+      const rects = getHotspotHighlights(id, this.renoDisplayed[id] ?? 0);
+      for (const r of rects) {
+        const pad = 8;
+        glow.fillStyle(RENO_GLOW_FILL, 0.2).fillRoundedRect(r.x - pad, r.y - pad, r.w + pad * 2, r.h + pad * 2, 12);
+        glow.lineStyle(5, RENO_GLOW_LINE, 1).strokeRoundedRect(r.x - pad, r.y - pad, r.w + pad * 2, r.h + pad * 2, 12);
+        glow.lineStyle(2, 0xffffff, 0.9).strokeRoundedRect(r.x - pad + 3, r.y - pad + 3, r.w + pad * 2 - 6, r.h + pad * 2 - 6, 10);
+      }
+    }
+
+    const labelTarget = this.renoHover ?? this.renoSelected;
+    if (!labelTarget) {
+      label.setVisible(false);
+      return;
+    }
+    const ownedLv = this.renoOwned[labelTarget] ?? 0;
+    const dispLv = this.renoDisplayed[labelTarget] ?? 0;
+    const rects = getHotspotHighlights(labelTarget, dispLv);
+    if (rects.length === 0) {
+      label.setVisible(false);
+      return;
+    }
+    const name = UPGRADE_CATALOG[labelTarget].name;
+    let text: string;
+    if (ownedLv >= 3) {
+      text =
+        dispLv === 3
+          ? `${name} · Lv 3/3 · klik ganti tampilan`
+          : `${name} · Tampil ${dispLv === 0 ? 'Asli' : `Lv ${dispLv}`} (Milik Lv 3/3)`;
+    } else if (ownedLv > 0 && dispLv !== ownedLv) {
+      text = `${name} · Tampil ${dispLv === 0 ? 'Asli' : `Lv ${dispLv}`} (Milik Lv ${ownedLv}/3) · klik edit`;
+    } else {
+      text = `${name} · Lv ${ownedLv}/3 · klik untuk upgrade`;
+    }
+    const anchor = rects[0];
+    label.setText(text);
+    const halfW = Math.ceil(label.width / 2) + 10;
+    const x = Phaser.Math.Clamp(anchor.x + anchor.w / 2, halfW, WIDTH - halfW);
+    const y = Math.max(anchor.y - 8, 92);
+    label.setPosition(x, y).setVisible(true);
+  }
+
+  /** Mempercepat seluruh tween & timer scene (jalan pelanggan, antar piring, antrean). */
+  private applyTimeScale(timeScale: number): void {
+    const scale = Phaser.Math.Clamp(Number.isFinite(timeScale) ? timeScale : 1, 0.5, 3);
+    this.tweens.timeScale = scale;
+    this.time.timeScale = scale;
   }
 
   // -------------------------------------------------------------------------

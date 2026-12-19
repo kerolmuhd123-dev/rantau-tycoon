@@ -55,9 +55,17 @@ describe('gameEventBus (typed React <-> Phaser bridge)', () => {
     gameEventBus.emit('service:start', { customers: [] });
     gameEventBus.emit('npc:react', { customerId: 'c', mood: 'happy', cashDelta: 0, repDelta: 1 });
     gameEventBus.emit('audio:mute', { muted: true });
+    gameEventBus.emit('audio:volume', { music: 50, sfx: 50 });
+    gameEventBus.emit('anim:speed', { timeScale: 1.6 });
+    gameEventBus.emit('upgrades:update', { owned: { lampu: 2 } });
+    gameEventBus.emit('renovation:start', { round: 1, nextRound: 2, owned: {} });
+    gameEventBus.emit('renovation:end', {});
+    gameEventBus.emit('renovation:sheet', { open: true });
     gameEventBus.emit('scene:ready', {});
     gameEventBus.emit('customer:select', selectPayload);
     gameEventBus.emit('service:complete', {});
+    gameEventBus.emit('renovation:focus', { upgradeId: 'etalase' });
+    gameEventBus.emit('renovation:interact', { upgradeId: 'etalase' });
 
     for (const { event, fn } of listeners) {
       expect(fn).not.toHaveBeenCalled();
@@ -133,15 +141,27 @@ describe('gameEventBus (typed React <-> Phaser bridge)', () => {
     expect(gameEventBus.getLastPayload('phase:change')).toBeUndefined();
   });
 
-  it('exposes exactly the 5 Commands and 3 Signals from docs/API_CONTRACT.md', () => {
+  it('exposes the 5 contract Commands plus the lobby settings Commands, and 3 Signals', () => {
     expect([...GAME_COMMANDS]).toEqual([
       'phase:change',
       'etalase:update',
       'service:start',
       'npc:react',
       'audio:mute',
+      'audio:volume',
+      'anim:speed',
+      'upgrades:update',
+      'renovation:start',
+      'renovation:end',
+      'renovation:sheet',
     ]);
-    expect([...GAME_SIGNALS]).toEqual(['scene:ready', 'customer:select', 'service:complete']);
+    expect([...GAME_SIGNALS]).toEqual([
+      'scene:ready',
+      'customer:select',
+      'service:complete',
+      'renovation:focus',
+      'renovation:interact',
+    ]);
   });
 
   it('stays SSR-safe: event-bus.ts never imports phaser', () => {
