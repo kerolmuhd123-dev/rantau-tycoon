@@ -454,16 +454,20 @@ function drawEtalase(g: Phaser.GameObjects.Graphics, level: UpgradeLevel): void 
     }
   }
 
-  // Bingkai samping & bagian kaca (y: bodyY+28 .. bodyY+bodyH-42)
+  // Bingkai samping & bagian kaca transparan agar dapur kaca di belakang tetap terlihat (y: bodyY+28 .. bodyY+bodyH-42)
   const glassY = bodyY + 28;
   const glassH = bodyH - 70;
-  outlinedRect(g, bodyX, glassY, bodyW, glassH, frameWood);
-
-  // Kaca bening bagian dalam
   const gx = bodyX + 10;
   const gw = bodyW - 20;
+
+  // Tiang bingkai kayu kiri-kanan & rel atas-bawah kaca
+  outlinedRect(g, bodyX, glassY, 10, glassH, frameWood);
+  outlinedRect(g, bodyX + bodyW - 10, glassY, 10, glassH, frameWood);
+  g.fillStyle(frameWood, 1).fillRect(gx, glassY, gw, 4).fillRect(gx, glassY + glassH - 4, gw, 4);
+
+  // Kaca bening semi-transparan bagian dalam
   const glassFill = level === 1 ? 0xd8f3fa : level === 2 ? 0xf3ead3 : 0xf7ebd0;
-  g.fillStyle(glassFill, 1).fillRect(gx, glassY + 4, gw, glassH - 8);
+  g.fillStyle(glassFill, 0.22).fillRect(gx, glassY + 4, gw, glassH - 8);
 
   // Lampu hangat di dalam rak (Lv2 & Lv3)
   if (level >= 2) {

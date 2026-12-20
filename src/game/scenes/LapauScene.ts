@@ -58,6 +58,14 @@ import {
   type InteractableCandidate,
 } from '@/game/growtopia-movement';
 import { generatePlayerTextures, PLAYER_TEXTURE_KEYS } from '@/game/player-texture';
+import { generateKitchenTextures, KITCHEN_TEXTURE_KEYS } from '@/game/kitchen-textures';
+import {
+  ETALASE_LV0_RECT,
+  getNextKitchenDelivery,
+  KITCHEN_COOK_STATIONS,
+  KITCHEN_RUNNER_Y,
+  KITCHEN_WINDOW,
+} from '@/game/open-kitchen';
 
 // ---------------------------------------------------------------------------
 // Tata letak (koordinat mengikuti public/assets/bg/lapau-interior.png 960x540)
@@ -331,6 +339,15 @@ export class LapauScene extends Phaser.Scene {
   private touchToggleBtn?: Phaser.GameObjects.Container;
   private touchToggleLabel?: Phaser.GameObjects.Text;
 
+  // Dapur Terbuka (Open Kitchen) berkaca besar di belakang etalase
+  private kitchenToken = 0;
+  private kitchenMaskShape?: Phaser.GameObjects.Graphics;
+  private kitchenMask?: Phaser.Display.Masks.GeometryMask;
+  private kitchenCookBodies = new Map<string, Phaser.GameObjects.Image>();
+  private kitchenRunner?: CharacterRig;
+  private kitchenRunnerDish?: Phaser.GameObjects.Image;
+  private etalaseLv0Front?: Phaser.GameObjects.Image;
+
   constructor() {
     super(SCENE_KEYS.lapau);
   }
@@ -393,13 +410,22 @@ export class LapauScene extends Phaser.Scene {
     this.touchPadBounds = [];
     this.touchToggleBtn = undefined;
     this.touchToggleLabel = undefined;
+    this.kitchenToken += 1;
+    this.kitchenMaskShape = undefined;
+    this.kitchenMask = undefined;
+    this.kitchenCookBodies = new Map();
+    this.kitchenRunner = undefined;
+    this.kitchenRunnerDish = undefined;
+    this.etalaseLv0Front = undefined;
   }
 
   create(): void {
     generateUpgradeTextures(this);
     generatePlayerTextures(this);
+    generateKitchenTextures(this);
     this.add.image(0, 0, BACKGROUND_TEXTURE).setOrigin(0, 0).setDepth(DEPTH.background);
 
+    this.createOpenKitchen();
     this.createEtalase();
     this.createStaff();
     this.createGrowtopiaPlayer();
@@ -505,6 +531,19 @@ export class LapauScene extends Phaser.Scene {
     this.staffGreetCooldown.clear();
     this.activeInteractable = null;
     this.playerCarriedDishId = null;
+    this.kitchenToken += 1;
+    this.kitchenCookBodies.clear();
+    this.kitchenRunner = undefined;
+    this.kitchenRunnerDish = undefined;
+    this.etalaseLv0Front = undefined;
+    if (this.kitchenMask) {
+      this.kitchenMask.destroy();
+      this.kitchenMask = undefined;
+    }
+    if (this.kitchenMaskShape) {
+      this.kitchenMaskShape.destroy();
+      this.kitchenMaskShape = undefined;
+    }
     this.actors.clear();
     this.palungBusy = false;
     this.events?.off(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
@@ -594,6 +633,9 @@ export class LapauScene extends Phaser.Scene {
     displayed: Partial<Record<UpgradeId, number>>,
     silent: boolean = false,
   ): void {
+    if (this.etalaseLv0Front?.active) {
+      this.etalaseLv0Front.setVisible((displayed.etalase ?? 0) <= 0);
+    }
     const previous = this.upgradeOwnedVisual;
     const isInitial = previous === null;
     const overriddenKeys = this.getOverriddenTextureKeys();
@@ -2939,5 +2981,253 @@ export class LapauScene extends Phaser.Scene {
         onComplete: () => puff.destroy(),
       });
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Dapur Terbuka (Open Kitchen) berkaca besar di belakang etalase
+  // -------------------------------------------------------------------------
+  private createOpenKitchen(): void {
+    // 1. Interior dapur di balik jendela kaca besar
+    this.add
+      .image(KITCHEN_WINDOW.x, KITCHEN_WINDOW.y, KITCHEN_TEXTURE_KEYS.backdrop)
+      .setOrigin(0, 0)
+      .setDepth(DEPTH.background + 2);
+
+    // Masker geometri agar NPC, api, dan uap dapur tidak keluar dari bingkai jendela kaca
+    this.kitchenMaskShape = this.make.graphics({ x: 0, y: 0 }, false);
+    this.kitchenMaskShape
+      .fillStyle(0xffffff, 1)
+      .fillRect(
+        KITCHEN_WINDOW.x + 5,
+        KITCHEN_WINDOW.y + 5,
+        KITCHEN_WINDOW.w - 10,
+        KITCHEN_WINDOW.h - 9,
+      );
+    this.kitchenMask = this.kitchenMaskShape.createGeometryMask();
+
+    const actorLayer = this.add.container(0, 0).setDepth(DEPTH.background + 4);
+    actorLayer.setMask(this.kitchenMask);
+
+    // 2. Tiga kompor menyala (api + uap) & 3 NPC koki yang aktif memasak
+    KITCHEN_COOK_STATIONS.forEach((station, idx) => {
+      // Api tungku berkedip hangat
+      const flameOuter = this.add.ellipse(station.stoveX, station.stoveY + 1, 22, 7, 0xf97316, 0.85);
+      const flameCore = this.add.ellipse(station.stoveX, station.stoveY + 1, 12, 4, 0xfef08a, 0.95);
+      actorLayer.add([flameOuter, flameCore]);
+      this.tweens.add({
+        targets: [flameOuter, flameCore],
+        scaleX: { from: 0.82, to: 1.2 },
+        scaleY: { from: 0.78, to: 1.3 },
+        alpha: { from: 0.68, to: 1 },
+        duration: 250 + idx * 55,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+
+      // Uap masakan mengepul kontinu dari kuali/wajan/panci
+      for (let wave = 0; wave < 2; wave += 1) {
+        const steam = this.add
+          .circle(station.stoveX, station.stoveY - 12, 5.5, 0xffffff, 0.62)
+          .setStrokeStyle(1, 0xe2e8f0, 0.4);
+        actorLayer.add(steam);
+        this.tweens.add({
+          targets: steam,
+          y: { from: station.stoveY - 12, to: station.stoveY - 40 },
+          x: { from: station.stoveX - 3, to: station.stoveX + 6 },
+          scale: { from: 0.65, to: 1.55 },
+          alpha: { from: 0.65, to: 0 },
+          duration: 1450 + idx * 140,
+          delay: idx * 280 + wave * 720,
+          repeat: -1,
+          ease: 'Sine.easeOut',
+        });
+      }
+
+      // NPC koki mengaduk masakan di depan tungkunya
+      const shadow = this.add.image(station.cookX, station.cookY - 1, FX_TEXTURE_KEYS.shadow).setScale(0.76);
+      const body = this.add
+        .image(station.cookX, station.cookY, station.textureKey)
+        .setOrigin(0.5, 1)
+        .setFlipX(station.flipX);
+      actorLayer.add([shadow, body]);
+      this.kitchenCookBodies.set(station.id, body);
+
+      // Animasi memasak: goyang halus + gerakan mengaduk
+      this.tweens.add({
+        targets: body,
+        y: station.cookY - 2.5,
+        angle: { from: -4, to: 4 },
+        scaleY: { from: 0.98, to: 1.03 },
+        duration: 460 + idx * 75,
+        yoyo: true,
+        repeat: -1,
+        delay: idx * 170,
+        ease: 'Sine.easeInOut',
+      });
+    });
+
+    // 3. NPC pengantar masakan di dalam dapur (mengambil dari koki -> antar ke etalase)
+    const runnerShadow = this.add.image(0, -1, FX_TEXTURE_KEYS.shadow).setScale(0.76);
+    const runnerBody = this.add.image(0, 0, KITCHEN_TEXTURE_KEYS.runner).setOrigin(0.5, 1);
+    this.kitchenRunnerDish = this.add
+      .image(14, -22, DISH_TEXTURE.rendang)
+      .setScale(0.42)
+      .setVisible(false);
+    const runnerContainer = this.add.container(704, KITCHEN_RUNNER_Y, [
+      runnerShadow,
+      runnerBody,
+      this.kitchenRunnerDish,
+    ]);
+    actorLayer.add(runnerContainer);
+    this.kitchenRunner = { container: runnerContainer, body: runnerBody };
+
+    // 4. Lapisan kaca besar panoramik + bingkai kayu + tulisan "DAPUR" di atas jendela
+    this.add
+      .image(KITCHEN_WINDOW.x, KITCHEN_WINDOW.y, KITCHEN_TEXTURE_KEYS.glassOverlay)
+      .setOrigin(0, 0)
+      .setDepth(DEPTH.background + 6);
+    this.add
+      .text(KITCHEN_WINDOW.x + 371, KITCHEN_WINDOW.y + 10, 'DAPUR', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: '#F5D67B',
+      })
+      .setOrigin(0.5)
+      .setResolution(2)
+      .setDepth(DEPTH.background + 6.5);
+
+    // 5. Muka etalase Lv0 berkaca transparan (otomatis tersembunyi bila etalase di-upgrade Lv1..3)
+    this.etalaseLv0Front = this.add
+      .image(ETALASE_LV0_RECT.x, ETALASE_LV0_RECT.y, KITCHEN_TEXTURE_KEYS.etalaseLv0Front)
+      .setOrigin(0, 0)
+      .setDepth(DEPTH.background + 7);
+
+    // Jalankan koreografi pengantar masakan dapur -> etalase secara kontinu
+    this.kitchenToken += 1;
+    void this.runKitchenRunnerLoop(this.kitchenToken);
+  }
+
+  private async runKitchenRunnerLoop(token: number): Promise<void> {
+    let turn = 0;
+    await this.wait(600);
+    while (token === this.kitchenToken && this.kitchenRunner?.container.active) {
+      // Prioritaskan lauk yang sedang tersedia stoknya di etalase agar tampak sinkron
+      const activeDishes: DishId[] = [];
+      for (const dishId of ETALASE_ORDER) {
+        const stack = this.plateStacks.get(dishId);
+        if (stack && stack.portions > 0) activeDishes.push(dishId);
+      }
+
+      const step = getNextKitchenDelivery(turn, activeDishes);
+      turn += 1;
+
+      // 1. Jalan menuju koki di tungku tujuan
+      await this.walkKitchenRunner(step.station.pickupX, token);
+      if (token !== this.kitchenToken) return;
+
+      // 2. Koki menyerahkan masakan matang (loncat kecil + uap segar di tungku)
+      const cookBody = this.kitchenCookBodies.get(step.station.id);
+      if (cookBody?.active) {
+        this.tweens.add({
+          targets: cookBody,
+          scaleX: 1.08,
+          duration: 150,
+          yoyo: true,
+          ease: 'Quad.easeOut',
+        });
+      }
+      this.spawnKitchenPuff(step.station.stoveX, step.station.stoveY - 14);
+      await this.wait(480);
+      if (token !== this.kitchenToken) return;
+
+      // 3. Tampilkan lauk yang dibawa pengantar lalu jalan ke belakang slot etalase
+      if (this.kitchenRunnerDish?.active) {
+        this.kitchenRunnerDish
+          .setTexture(DISH_TEXTURE[step.dishId] ?? DISH_TEXTURE.rendang)
+          .setVisible(true);
+      }
+      await this.walkKitchenRunner(step.dropoffX, token);
+      if (token !== this.kitchenToken) return;
+
+      // 4. Letakkan masakan ke rak etalase -> piring etalase memantul lembut + uap harum
+      await this.wait(360);
+      if (token !== this.kitchenToken) return;
+      if (this.kitchenRunnerDish?.active) {
+        this.kitchenRunnerDish.setVisible(false);
+      }
+      this.animateEtalaseRestock(step.dishId);
+
+      await this.wait(650);
+    }
+  }
+
+  private walkKitchenRunner(targetX: number, token: number): Promise<void> {
+    const runner = this.kitchenRunner;
+    if (!runner || !runner.container.active) return Promise.resolve();
+
+    const startX = runner.container.x;
+    const distance = Math.abs(targetX - startX);
+    if (distance < 3) return Promise.resolve();
+
+    const facingLeft = targetX < startX;
+    runner.body.setFlipX(facingLeft);
+    if (this.kitchenRunnerDish?.active) {
+      this.kitchenRunnerDish.setPosition(facingLeft ? -14 : 14, -22);
+    }
+
+    this.startBob(runner);
+    return new Promise((resolve) => {
+      this.tweens.add({
+        targets: runner.container,
+        x: targetX,
+        duration: Math.max(180, (distance / 82) * 1000),
+        ease: 'Linear',
+        onComplete: () => {
+          this.stopBob(runner);
+          if (token === this.kitchenToken) resolve();
+        },
+      });
+    });
+  }
+
+  private animateEtalaseRestock(dishId: DishId): void {
+    const stack = this.plateStacks.get(dishId);
+    if (stack) {
+      const visible = stack.plates.filter((p) => p.visible);
+      if (visible.length > 0) {
+        const topPlate = visible[visible.length - 1];
+        this.tweens.killTweensOf(topPlate);
+        topPlate.setScale(PLATE_SCALE);
+        this.tweens.add({
+          targets: topPlate,
+          scale: PLATE_SCALE * 1.18,
+          duration: 160,
+          yoyo: true,
+          ease: 'Quad.easeOut',
+        });
+      }
+    }
+    const slotX = ETALASE_SLOT_X[dishId];
+    this.spawnKitchenPuff(slotX, ETALASE_BASE_Y - 26);
+  }
+
+  private spawnKitchenPuff(x: number, y: number): void {
+    if (!this.textures.exists(PLAYER_TEXTURE_KEYS.puffFx)) return;
+    const puff = this.add
+      .image(x, y, PLAYER_TEXTURE_KEYS.puffFx)
+      .setDepth(DEPTH.etalase + 9)
+      .setScale(0.45)
+      .setAlpha(0.75);
+    this.tweens.add({
+      targets: puff,
+      y: y - 16,
+      scale: 0.9,
+      alpha: 0,
+      duration: 520,
+      ease: 'Sine.easeOut',
+      onComplete: () => puff.destroy(),
+    });
   }
 }
